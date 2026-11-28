@@ -14,8 +14,8 @@
 [![Ollama](https://img.shields.io/badge/Ollama-qwen2.5%3A3b-000000?style=for-the-badge&logo=ollama&logoColor=white)](https://ollama.com/)
 
 <p>
-  <a href="https://your-deployment-url.example.com" target="_blank">
-    <img src="https://img.shields.io/badge/Live_Demo-Deployment_Placeholder-10B981?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo Placeholder" />
+  <a href="https://technical-interview-assistant.vercel.app" target="_blank">
+    <img src="https://img.shields.io/badge/Live_Demo-Visit_Deployed_App-10B981?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" />
   </a>
   &nbsp;
   <a href="https://github.com/24A31A05EQ/TECHNICAL_INTERVIEW_ASSISTANT" target="_blank">
@@ -23,7 +23,10 @@
   </a>
 </p>
 
-> **Deployment Note:** A live hosted URL is not yet configured because the AI endpoints currently connect to a local Ollama instance (`http://127.0.0.1:11434`). Replace the Live Demo badge URL once deployed with a reachable inference endpoint.
+<p>
+  <strong>Live Website:</strong>
+  <a href="https://technical-interview-assistant.vercel.app" target="_blank">https://technical-interview-assistant.vercel.app</a>
+</p>
 
 </div>
 
