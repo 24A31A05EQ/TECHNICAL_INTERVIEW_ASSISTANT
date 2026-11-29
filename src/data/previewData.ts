@@ -88,8 +88,8 @@ export const PREVIEW_NOTIFICATIONS: PreviewNotification[] = [
   },
   {
     id: 'n-2',
-    title: 'Phase 1 UI Shell Active',
-    detail: 'Supabase & local Ollama (qwen2.5:3b) server integration active.',
+    title: 'Cloud AI & Supabase Active',
+    detail: 'Supabase & server-side Cloud AI integration active.',
     time: 'Setup',
     tone: 'blue',
   },

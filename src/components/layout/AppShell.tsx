@@ -262,7 +262,7 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content Area */}
       <div
-        className={`flex min-h-screen flex-col transition-all duration-300 ${
+        className={`flex min-h-screen flex-col transition-all duration-300 print:pl-0 ${
           sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64'
         }`}
       >
@@ -398,7 +398,7 @@ export function AppShell({ children }: AppShellProps) {
 
         <main
           key={location.pathname}
-          className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8 animate-fade-slide-up"
+          className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8 print:max-w-none print:p-0 animate-fade-slide-up"
         >
           {syncError && (
             <div className="no-print mb-4 flex items-center justify-between gap-3 rounded-xl border border-orange-500/35 bg-orange-500/10 px-4 py-2.5 text-xs text-orange-700 dark:text-orange-300">

@@ -68,6 +68,7 @@ export interface InterviewHistoryRecord {
   difficulty: DifficultyLevel
   overallScore: number
   dateLabel: string
+  createdAt?: string
   durationLabel: string
   isDemoSeed?: boolean
   answers: InterviewAnswerRecord[]

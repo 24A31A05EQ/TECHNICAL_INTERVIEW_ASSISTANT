@@ -18,6 +18,7 @@ import {
   ThumbsUp,
 } from 'lucide-react'
 import { AppShell } from '../components/layout/AppShell'
+import { QuestionAnswerWorkspace } from '../components/practice/QuestionAnswerWorkspace'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { PhasePreviewNotice } from '../components/ui/PhasePreviewNotice'
@@ -27,8 +28,11 @@ import { useAuth } from '../context/useAuth'
 import { useDemoState } from '../context/useDemoState'
 import {
   AiClientError,
+  difficultyBadgeColor,
+  formatQuestionTypeLabel,
   requestAnswerEvaluation,
   requestGeneratedQuestions,
+  requestInterviewQuestionSet,
 } from '../lib/aiClient'
 import type { AiAnswerEvaluation, GeneratedQuestion } from '../lib/aiClient'
 import { DIFFICULTY_LEVELS, INTERVIEW_CATEGORIES } from '../data/navigation'
@@ -59,12 +63,17 @@ export function PracticePage() {
 
   const [selectedCategory, setSelectedCategory] = useState<string>(validCat)
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(validDiff)
-  const [questionCount, setQuestionCount] = useState<number>(3)
+  const [questionCount, setQuestionCount] = useState<number>(5)
+  const [questionCountInput, setQuestionCountInput] = useState<string>('5')
+  const [countError, setCountError] = useState<string | null>(null)
+  const [generationProgress, setGenerationProgress] = useState<{ loaded: number; total: number } | null>(null)
 
   const [questions, setQuestions] = useState<GeneratedQuestion[]>([])
   const [activeInterviewId, setActiveInterviewId] = useState<string | null>(null)
   const [questionIdx, setQuestionIdx] = useState(0)
   const [answersById, setAnswersById] = useState<Record<string, string>>({})
+  const [mcqSelectionById, setMcqSelectionById] = useState<Record<string, number>>({})
+  const [matchingById, setMatchingById] = useState<Record<string, Record<string, string>>>({})
   const [evalsById, setEvalsById] = useState<Record<string, AiAnswerEvaluation>>({})
 
   const [generating, setGenerating] = useState(false)
@@ -81,28 +90,58 @@ export function PracticePage() {
 
   const currentQuestion = questions[questionIdx] ?? null
   const currentAnswer = currentQuestion ? answersById[currentQuestion.id] ?? '' : ''
+  const currentMcqSelection = currentQuestion ? mcqSelectionById[currentQuestion.id] : undefined
+  const currentMatchingSelection = currentQuestion ? matchingById[currentQuestion.id] ?? {} : {}
   const currentEval = currentQuestion ? evalsById[currentQuestion.id] : undefined
 
   const answeredCount = questions.filter((q) => Boolean(evalsById[q.id])).length
   const progressPercent =
-    questions.length > 0 ? Math.round(((questionIdx + 1) / questions.length) * 100) : 0
+    questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0
+
+  const handleQuestionCountChange = (raw: string) => {
+    setQuestionCountInput(raw)
+    if (!raw.trim()) {
+      setCountError('Enter a question count between 1 and 50.')
+      return
+    }
+    const parsed = Number(raw)
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+      setCountError('Question count must be a whole number from 1 to 50.')
+      return
+    }
+    setCountError(null)
+    setQuestionCount(parsed)
+  }
+
+  const selectPresetCount = (cnt: number) => {
+    setQuestionCount(cnt)
+    setQuestionCountInput(String(cnt))
+    setCountError(null)
+  }
 
   const startAiSession = async (cat = selectedCategory, diff = difficulty) => {
+    if (countError || questionCount < 1 || questionCount > 50) {
+      setCountError('Question count must be a whole number from 1 to 50.')
+      return
+    }
     setAiError(null)
     setSubmitError(null)
     setSessionSummary(null)
     setGenerating(true)
+    setGenerationProgress({ loaded: 0, total: questionCount })
 
     try {
-      const generated = await requestGeneratedQuestions({
+      const generated = await requestInterviewQuestionSet({
         category: cat,
         difficulty: diff,
         count: questionCount,
-        mode: 'initial',
+        onProgress: (loaded, total) => setGenerationProgress({ loaded, total }),
       })
       setQuestions(generated)
       setQuestionIdx(0)
       setAnswersById({})
+      setMcqSelectionById({})
+      setMatchingById({})
       setEvalsById({})
 
       const initialRecords: InterviewAnswerRecord[] = generated.map((q) => ({
@@ -122,7 +161,8 @@ export function PracticePage() {
         category: cat,
         difficulty: diff,
         overallScore: 0,
-        dateLabel: `Ollama AI · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        dateLabel: `Cloud AI · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        createdAt: new Date().toISOString(),
         durationLabel: `${Math.max(2, generated.length * 4)} mins`,
         answers: initialRecords,
       })
@@ -131,10 +171,11 @@ export function PracticePage() {
       const message =
         err instanceof AiClientError
           ? err.message
-          : 'Failed to generate interview questions with local Ollama.'
+          : 'Failed to generate interview questions with Cloud AI.'
       setAiError(message)
     } finally {
       setGenerating(false)
+      setGenerationProgress(null)
     }
   }
 
@@ -148,25 +189,70 @@ export function PracticePage() {
     setQuestions([])
     setQuestionIdx(0)
     setAnswersById({})
+    setMcqSelectionById({})
+    setMatchingById({})
     setEvalsById({})
+  }
+
+  const buildSubmittedAnswerText = (q: GeneratedQuestion): string | null => {
+    const qType = q.questionType ?? 'descriptive'
+    if (qType === 'mcq' && q.options && q.options.length > 0) {
+      const selectedIdx = mcqSelectionById[q.id]
+      if (selectedIdx === undefined || selectedIdx < 0 || selectedIdx >= q.options.length) {
+        setSubmitError('Please select an MCQ option before submitting.')
+        return null
+      }
+      const letter = String.fromCharCode(65 + selectedIdx)
+      const note = (answersById[q.id] ?? '').trim()
+      return note
+        ? `Selected Option ${letter}: ${q.options[selectedIdx]}\nReasoning: ${note}`
+        : `Selected Option ${letter}: ${q.options[selectedIdx]}`
+    }
+    if (qType === 'matching' && q.matchingPairs && q.matchingPairs.length > 0) {
+      const picks = matchingById[q.id] ?? {}
+      const missing = q.matchingPairs.some((p) => !(picks[p.id] ?? '').trim())
+      if (missing) {
+        setSubmitError('Please select a match for every item before submitting.')
+        return null
+      }
+      return q.matchingPairs.map((p, i) => `${i + 1}. ${p.prompt} -> ${picks[p.id]}`).join('; ')
+    }
+    const text = (answersById[q.id] ?? '').trim()
+    if (text.length < 5) {
+      setSubmitError('Please write a meaningful answer before submitting (at least 5 characters).')
+      return null
+    }
+    return text
   }
 
   const handleSubmitAnswer = async () => {
     if (!currentQuestion) return
-    if (currentAnswer.trim().length < 5) {
-      setSubmitError('Please write a meaningful answer before submitting (at least 5 characters).')
-      return
-    }
+    const submittedAnswer = buildSubmittedAnswerText(currentQuestion)
+    if (!submittedAnswer) return
     setSubmitError(null)
     setAiError(null)
     setEvaluating(true)
 
     try {
+      const matchingRubric =
+        currentQuestion.questionType === 'matching' && currentQuestion.matchingPairs
+          ? currentQuestion.matchingPairs.map((p) => `${p.prompt} -> ${p.match}`).join('; ')
+          : currentQuestion.evaluationRubric
+
       const evaluation = await requestAnswerEvaluation({
         category: selectedCategory,
         difficulty,
         prompt: currentQuestion.prompt,
-        answer: currentAnswer,
+        answer: submittedAnswer,
+        questionType: currentQuestion.questionType,
+        questionDifficulty: currentQuestion.questionDifficulty,
+        expectedAnswerHint: matchingRubric,
+        selectedOptionIndex:
+          currentQuestion.questionType === 'mcq'
+            ? mcqSelectionById[currentQuestion.id]
+            : undefined,
+        correctOptionIndex: currentQuestion.correctOptionIndex,
+        options: currentQuestion.options,
       })
       const nextEvals = { ...evalsById, [currentQuestion.id]: evaluation }
       setEvalsById(nextEvals)
@@ -184,7 +270,7 @@ export function PracticePage() {
           {
             questionId: currentQuestion.id,
             prompt: currentQuestion.prompt,
-            userAnswer: currentAnswer,
+            userAnswer: submittedAnswer,
             score: evaluation.score,
             feedback: evaluation.feedback,
             strengths: evaluation.strengths,
@@ -203,7 +289,7 @@ export function PracticePage() {
       const message =
         err instanceof AiClientError
           ? err.message
-          : 'Failed to evaluate your answer with local Ollama.'
+          : 'Failed to evaluate your answer with Cloud AI.'
       setAiError(message)
     } finally {
       setEvaluating(false)
@@ -329,7 +415,8 @@ export function PracticePage() {
         category: selectedCategory,
         difficulty,
         overallScore,
-        dateLabel: `Ollama AI · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        dateLabel: `Cloud AI · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+        createdAt: new Date().toISOString(),
         durationLabel,
         answers: records,
       })
@@ -399,8 +486,8 @@ export function PracticePage() {
         />
 
         <PhasePreviewNotice
-          phaseLabel={isAuthenticated ? 'Local Ollama AI (qwen2.5:3b) · Server-Side' : 'Sign In Required for AI'}
-          description="Questions, evaluations, and follow-up probes are generated server-side via your local Ollama model (qwen2.5:3b) through /api/ai/* and saved to your Supabase account."
+          phaseLabel={isAuthenticated ? 'Cloud AI Studio · Server-Side' : 'Sign In Required for AI'}
+          description="Questions, evaluations, and follow-up probes are generated server-side via the configured Cloud AI provider through /api/ai/* and saved to your Supabase account."
         />
 
         {aiError && (
@@ -453,30 +540,45 @@ export function PracticePage() {
             </div>
 
             <div className="space-y-4">
-              {sessionSummary.records.map((rec, idx) => (
-                <div
-                  key={rec.questionId}
-                  className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#090d14]"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-500">
-                      Question {idx + 1}
-                    </span>
-                    <Badge color={rec.score >= 75 ? 'green' : rec.score > 0 ? 'orange' : 'neutral'}>
-                      {rec.score > 0 ? `${rec.score}% AI Score` : 'Skipped'}
-                    </Badge>
+              {sessionSummary.records.map((rec, idx) => {
+                const metaQ = questions[idx]
+                return (
+                  <div
+                    key={rec.questionId}
+                    className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#090d14]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold uppercase tracking-wider text-blue-500">
+                          Question {idx + 1} of {sessionSummary.records.length}
+                        </span>
+                        {metaQ?.questionType && (
+                          <Badge color="blue">{formatQuestionTypeLabel(metaQ.questionType)}</Badge>
+                        )}
+                        {metaQ?.questionDifficulty && (
+                          <Badge
+                            color={difficultyBadgeColor(metaQ.questionDifficulty, difficulty)}
+                          >
+                            {metaQ.questionDifficulty}
+                          </Badge>
+                        )}
+                      </div>
+                      <Badge color={rec.score >= 75 ? 'green' : rec.score > 0 ? 'orange' : 'neutral'}>
+                        {rec.score > 0 ? `${rec.score}% AI Score` : 'Skipped'}
+                      </Badge>
+                    </div>
+                    <p className="mt-1.5 text-sm font-semibold text-slate-950 dark:text-white">
+                      {rec.prompt}
+                    </p>
+                    <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold">Your Answer:</span> {rec.userAnswer}
+                    </p>
+                    <p className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+                      <span className="font-semibold">Feedback:</span> {rec.feedback}
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-sm font-semibold text-slate-950 dark:text-white">
-                    {rec.prompt}
-                  </p>
-                  <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                    <span className="font-semibold">Your Answer:</span> {rec.userAnswer}
-                  </p>
-                  <p className="mt-1.5 text-xs text-emerald-700 dark:text-emerald-300">
-                    <span className="font-semibold">Feedback:</span> {rec.feedback}
-                  </p>
-                </div>
-              ))}
+                )
+              })}
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -542,26 +644,73 @@ export function PracticePage() {
                   ))}
                 </div>
 
-                <div className="mt-5">
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
-                    3. Questions per Session
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[2, 3, 5].map((cnt) => (
+                <div className="mt-5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="question-count-input"
+                      className="text-xs font-bold text-slate-700 dark:text-slate-300"
+                    >
+                      3. Questions per Session (1–50)
+                    </label>
+                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                      {questionCount} Qs
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <input
+                      aria-label="Question count slider"
+                      type="range"
+                      min={1}
+                      max={50}
+                      value={questionCount}
+                      onChange={(e) => selectPresetCount(Number(e.target.value))}
+                      className="h-2 flex-1 accent-blue-600 cursor-pointer"
+                    />
+                    <input
+                      id="question-count-input"
+                      aria-label="Question count"
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={questionCountInput}
+                      onChange={(e) => handleQuestionCountChange(e.target.value)}
+                      className="h-9 w-20 rounded-xl border border-slate-200 bg-white px-2.5 text-center font-mono text-xs font-bold focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-[#090d14]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[3, 5, 10, 20, 35, 50].map((cnt) => (
                       <button
                         key={cnt}
                         type="button"
-                        onClick={() => setQuestionCount(cnt)}
-                        className={`rounded-xl border py-1.5 font-mono text-xs font-bold cursor-pointer ${
-                          questionCount === cnt
+                        onClick={() => selectPresetCount(cnt)}
+                        className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold cursor-pointer ${
+                          questionCount === cnt && !countError
                             ? 'border-blue-500 bg-blue-600 text-white'
-                            : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-[#090d14] dark:text-slate-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-500/40 dark:border-slate-800 dark:bg-[#090d14] dark:text-slate-300'
                         }`}
                       >
-                        {cnt} Qs
+                        {cnt}
                       </button>
                     ))}
                   </div>
+
+                  {countError ? (
+                    <p className="text-[11px] font-medium text-orange-600 dark:text-orange-400">
+                      {countError}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Progressive curve:{' '}
+                      {difficulty === 'Beginner'
+                        ? 'Very Easy → Easy → Upper-Easy'
+                        : difficulty === 'Intermediate'
+                          ? 'Lower-Medium → Medium → Upper-Medium'
+                          : 'Medium-Hard → Hard → Advanced'}{' '}
+                      with mixed question formats.
+                    </p>
+                  )}
                 </div>
 
                 {questions.length > 0 && (
@@ -580,7 +729,7 @@ export function PracticePage() {
                         className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-500 transition-all duration-300"
                       />
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    <div className="mt-3 grid max-h-44 grid-cols-5 gap-1.5 overflow-y-auto pr-1">
                       {questions.map((q, idx) => {
                         const done = Boolean(evalsById[q.id])
                         const active = idx === questionIdx
@@ -592,7 +741,7 @@ export function PracticePage() {
                               setQuestionIdx(idx)
                               setSubmitError(null)
                             }}
-                            className={`min-w-[44px] flex-1 rounded-lg border py-1.5 font-mono text-xs font-bold transition-colors cursor-pointer ${
+                            className={`rounded-lg border py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
                               active
                                 ? 'border-blue-500 bg-blue-600 text-white'
                                 : done
@@ -627,15 +776,15 @@ export function PracticePage() {
                       : `Ready for ${selectedCategory} (${difficulty})`}
                   </h2>
                   <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    Click below to generate {questionCount} technical interview questions using
-                    local Ollama (qwen2.5:3b). After each answer, you can get detailed feedback
-                    and request adaptive follow-up questions.
+                    {generating && generationProgress
+                      ? `Generating questions (${generationProgress.loaded} of ${generationProgress.total}) with progressive difficulty and varied formats...`
+                      : `Click below to generate ${questionCount} progressive technical interview question(s) using Cloud AI across tailored formats.`}
                   </p>
                   <div className="mt-6">
                     <Button
                       variant="primary"
                       size="lg"
-                      disabled={generating}
+                      disabled={generating || Boolean(countError)}
                       onClick={() => void startAiSession()}
                       leftIcon={
                         generating ? (
@@ -661,8 +810,7 @@ export function PracticePage() {
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <Badge color="blue">{currentQuestion.focusArea}</Badge>
-                          <Badge color="orange">{difficulty}</Badge>
+                          <Badge color="neutral">Session: {difficulty}</Badge>
                           <button
                             type="button"
                             onClick={() =>
@@ -689,49 +837,38 @@ export function PracticePage() {
                         </div>
                       </div>
 
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#090d14]">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-blue-500">
-                          Ollama Interview Prompt (qwen2.5:3b)
-                        </p>
-                        <p className="mt-1.5 text-sm leading-relaxed font-medium text-slate-900 dark:text-slate-100">
-                          {currentQuestion.prompt}
-                        </p>
-                        {currentQuestion.expectedTopics.length > 0 && (
-                          <div className="mt-3 flex flex-wrap gap-1.5">
-                            {currentQuestion.expectedTopics.map((topic) => (
-                              <Badge key={topic} color="neutral">
-                                {topic}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <label className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          <span>Your Answer</span>
-                          <span className="font-mono text-[11px]">
-                            {currentAnswer.trim().split(/\s+/).filter(Boolean).length} words
-                          </span>
-                        </label>
-                        <textarea
-                          rows={6}
-                          value={currentAnswer}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setAnswersById((prev) => ({ ...prev, [currentQuestion.id]: val }))
-                            if (submitError) setSubmitError(null)
-                          }}
-                          placeholder="Explain the core concept, walk through how it works, and note edge cases or complexity..."
-                          className="w-full rounded-xl border border-slate-200 bg-white p-3 text-sm focus:border-emerald-500 focus:outline-none dark:border-slate-800 dark:bg-[#090d14]"
-                        />
-                        {submitError && (
-                          <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-orange-600 dark:text-orange-400">
-                            <AlertCircle className="h-3.5 w-3.5" />
-                            {submitError}
-                          </p>
-                        )}
-                      </div>
+                      <QuestionAnswerWorkspace
+                        question={currentQuestion}
+                        overallDifficulty={difficulty}
+                        answerValue={currentAnswer}
+                        selectedMcqIndex={currentMcqSelection}
+                        matchingSelections={currentMatchingSelection}
+                        submitError={submitError}
+                        onChangeTextAnswer={(val) => {
+                          setAnswersById((prev) => ({ ...prev, [currentQuestion.id]: val }))
+                          if (submitError) setSubmitError(null)
+                        }}
+                        onSelectMcqOption={(optIdx, note) => {
+                          setMcqSelectionById((prev) => ({
+                            ...prev,
+                            [currentQuestion.id]: optIdx,
+                          }))
+                          if (note) {
+                            setAnswersById((prev) => ({ ...prev, [currentQuestion.id]: note }))
+                          }
+                          if (submitError) setSubmitError(null)
+                        }}
+                        onSelectMatch={(pairId, chosenMatch) => {
+                          setMatchingById((prev) => ({
+                            ...prev,
+                            [currentQuestion.id]: {
+                              ...(prev[currentQuestion.id] ?? {}),
+                              [pairId]: chosenMatch,
+                            },
+                          }))
+                          if (submitError) setSubmitError(null)
+                        }}
+                      />
 
                       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
                         <Button
@@ -847,7 +984,7 @@ export function PracticePage() {
                             </p>
                             <p className="text-slate-600 dark:text-slate-300">
                               {currentEval.followUpPrompt ||
-                                'Ask Ollama (qwen2.5:3b) to generate a deeper follow-up question based on your answer.'}
+                                'Ask AI to generate a deeper follow-up question based on your answer.'}
                             </p>
                           </div>
                           <Button

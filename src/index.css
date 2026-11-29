@@ -103,9 +103,20 @@
 
   .print-only-sheet {
     box-shadow: none !important;
+    border-color: transparent !important;
     margin: 0 auto !important;
     width: 100% !important;
     max-width: 100% !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print-only-sheet.print-flow {
+    page-break-inside: auto;
+    break-inside: auto;
+  }
+
+  .resume-entry {
     page-break-inside: avoid;
     break-inside: avoid;
   }

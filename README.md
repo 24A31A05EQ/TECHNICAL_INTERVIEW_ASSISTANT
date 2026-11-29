@@ -4,14 +4,14 @@
 
 # PrepForge AI — Technical Interview Preparation Assistant
 
-**AI-powered mock interviews, real-time answer evaluation, structured study guides, timed skill certifications, and ATS resume building — backed by local Ollama (`qwen2.5:3b`) and Supabase.**
+**AI-powered mock interviews, real-time answer evaluation, structured study guides, timed skill certifications, and ATS resume building — powered by Cloud AI APIs and Supabase.**
 
 [![React](https://img.shields.io/badge/React-19.3-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8.4-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Supabase](https://img.shields.io/badge/Supabase-Auth_&_Postgres_RLS-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
-[![Ollama](https://img.shields.io/badge/Ollama-qwen2.5%3A3b-000000?style=for-the-badge&logo=ollama&logoColor=white)](https://ollama.com/)
+[![Cloud AI](https://img.shields.io/badge/Cloud_AI-OpenAI--Compatible-10B981?style=for-the-badge&logo=openai&logoColor=white)](#ai-integration)
 
 <p>
   <a href="https://technical-interview-assistant.vercel.app" target="_blank">
@@ -54,7 +54,7 @@
 
 ## About the Project
 
-**PrepForge AI** is a full-stack technical interview preparation studio built to simulate realistic engineering interviews while running AI inference privately on local hardware through **Ollama (`qwen2.5:3b`)** and persisting user progress securely in **Supabase PostgreSQL**.
+**PrepForge AI** is a full-stack technical interview preparation studio built to simulate realistic engineering interviews using a **unified server-side Cloud AI API** (supporting Groq, OpenRouter, Gemini, OpenAI, or Hugging Face Inference Providers) and **Supabase PostgreSQL**.
 
 ### Problem It Solves
 
@@ -69,7 +69,7 @@ Technical candidates often split their preparation across static question lists,
 
 - **Computer Science & Engineering Students** preparing for campus placements and technical rounds.
 - **Software Developers** sharpening fundamentals across DSA, System Design, Backend, Frontend, and Core CS subjects.
-- **Self-Paced Learners** who want structured feedback and local-first AI inference without recurring API token bills.
+- **Self-Paced Learners** who want structured feedback, follow-up probes, and concept breakdowns in one workspace.
 
 ---
 
@@ -80,7 +80,7 @@ To keep documentation transparent, implemented backend-connected capabilities ar
 ### Implemented Core Features (Backend & Database Connected)
 
 <details>
-<summary><strong>1. AI-Powered Mock Interview Studio (<code>/practice</code>)</strong> — Live Ollama + Supabase persistence</summary>
+<summary><strong>1. AI-Powered Mock Interview Studio (<code>/practice</code>)</strong> — Cloud AI + Supabase persistence</summary>
 
 - **12 Technical Tracks:** `Java`, `Python`, `C++`, `DSA`, `SQL`, `DBMS`, `Computer Networks`, `Operating Systems`, `React`, `JavaScript`, `Spring Boot`, and `System Design`.
 - **3 Difficulty Tiers:** `Beginner`, `Intermediate`, and `Advanced`.
@@ -145,7 +145,7 @@ To keep documentation transparent, implemented backend-connected capabilities ar
 
 ### Planned Features (Not Yet Implemented)
 
-- Multi-provider AI switching UI (allowing runtime selection between local Ollama and hosted inference providers).
+- Multi-provider AI switching UI (allowing runtime model/provider selection directly in Settings).
 - Live real-time coding compiler / sandboxed execution inside `/compete` and `/practice`.
 - Server-backed global leaderboard rankings aggregated across verified user scores.
 - Supabase persistence for `/resume` drafts across devices.
@@ -161,7 +161,7 @@ To keep documentation transparent, implemented backend-connected capabilities ar
 | **Styling & Icons** | Tailwind CSS v4 (`@tailwindcss/vite`) + `lucide-react` | Utility-first styling, dark/light theming, print media rules, and vector UI icons. |
 | **Server-Side API Handlers** | Node HTTP / Connect & Vercel Serverless Functions (`api/ai/*.ts`) | Validates requests, verifies Supabase JWTs, enforces per-user & per-IP rate limits, and proxies AI prompts server-side. |
 | **Database & Authentication** | Supabase (`@supabase/supabase-js` v2) + PostgreSQL | Email/password authentication, session management, 8 relational tables, triggers, and Row-Level Security (RLS). |
-| **AI Inference Engine** | Ollama (`qwen2.5:3b`) | Local LLM execution via `POST /api/chat` with structured JSON output (`format: 'json'`). |
+| **AI Inference Engine** | Cloud AI API (OpenAI-Compatible) | Server-side `POST /chat/completions` integration supporting Groq, OpenRouter, Gemini, OpenAI, and Hugging Face Router with structured JSON output. |
 | **PDF Generation** | Custom PDF 1.4 Byte-Stream Builder (`src/lib/certificatePdf.ts`) | Generates downloadable landscape A4 certificates client-side without external PDF library bloat. |
 | **Linting & Type Checking** | `oxlint` (`^1.94.0`) + `tsc -b` | Fast static linting (`.oxlintrc.json`) and TypeScript project build verification. |
 
@@ -169,7 +169,7 @@ To keep documentation transparent, implemented backend-connected capabilities ar
 
 ## Architecture
 
-PrepForge AI strictly separates client-side Supabase reads/writes from server-side AI calls. The browser never communicates with Ollama directly or handles private server configuration; instead, requests pass through `/api/ai/*` where JWT authentication, email verification, and rate limiting are enforced before calling the local Ollama server.
+PrepForge AI strictly separates client-side Supabase reads/writes from server-side AI calls. The browser never holds AI API keys or contacts external AI providers directly; instead, requests pass through `/api/ai/*` where JWT authentication, email verification, and rate limiting are enforced before calling the configured Cloud AI provider.
 
 ```mermaid
 flowchart TD
@@ -187,13 +187,13 @@ flowchart TD
         GenQ["POST /api/ai/generate-questions"]
         EvalA["POST /api/ai/evaluate-answer"]
         Explain["POST /api/ai/explain-concept"]
-        OllamaBridge["Ollama JSON Client (api/_lib/ollama.ts)"]
+        CloudBridge["Cloud AI Client (api/_lib/cloudAi.ts)"]
     end
 
-    subgraph External["External & Local Services"]
+    subgraph External["External Cloud Services"]
         SupabaseAuth["Supabase Auth (JWT & Verified Email)"]
         SupabaseDB["Supabase PostgreSQL (8 RLS-Protected Tables)"]
-        Ollama["Local Ollama Server (qwen2.5:3b at 127.0.0.1:11434)"]
+        CloudAI["Configured Cloud AI API (Groq / OpenRouter / Gemini / OpenAI / HF)"]
     end
 
     User --> UI
@@ -212,34 +212,31 @@ flowchart TD
     EvalA --> AuthLimit
     Explain --> AuthLimit
     AuthLimit -->|"auth.getUser(jwt)"| SupabaseAuth
-    AuthLimit -->|"Allowed (<= 15 req/min)"| OllamaBridge
+    AuthLimit -->|"Allowed (<= 15 req/min)"| CloudBridge
 
-    OllamaBridge <-->|"POST /api/chat (stream: false, format: json)"| Ollama
+    CloudBridge <-->|"POST /chat/completions (Bearer AI_API_KEY)"| CloudAI
 ```
 
 ---
 
 ## AI Integration
 
-AI capabilities are implemented in [`api/_lib/ollama.ts`](api/_lib/ollama.ts) and invoked through three authenticated server-side endpoints under `api/ai/`.
+AI capabilities are implemented in [`api/_lib/cloudAi.ts`](api/_lib/cloudAi.ts) and invoked through three authenticated server-side endpoints under `api/ai/`.
 
-### How Ollama (`qwen2.5:3b`) Is Configured
+### Server-Side Cloud AI Configuration
 
-- **Endpoint:** `${OLLAMA_BASE_URL}/api/chat` (defaults to `http://127.0.0.1:11434`)
-- **Model:** `OLLAMA_MODEL` (defaults to `qwen2.5:3b`)
+- **Required Secret:** `AI_API_KEY` (kept strictly server-side; never prefixed with `VITE_`). Also supports convenience provider variables (`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `HF_TOKEN`) when `AI_API_KEY` is unset.
+- **Endpoint & Model Variables:** `AI_BASE_URL` and `AI_MODEL` (defaults automatically by provider/key prefix — for example `https://api.groq.com/openai/v1` with `llama-3.3-70b-versatile`, `https://generativelanguage.googleapis.com/v1beta/openai` with `gemini-2.5-flash`, `https://openrouter.ai/api/v1` with `meta-llama/llama-3.3-70b-instruct`, `https://api.openai.com/v1` with `gpt-4o-mini`, or `https://router.huggingface.co/v1` with `Qwen/Qwen2.5-72B-Instruct`).
 - **Execution Options:**
-  - `stream: false` and `format: 'json'` to enforce structured JSON payloads
-  - `keep_alive: '30m'` to avoid cold-reloading the model between interview turns
-  - `options.num_ctx: 2048` and explicit `num_predict` token budgets (`300–550` depending on initial vs follow-up/evaluation tasks)
-  - `180s` request timeout with friendly error mapping (`503` when Ollama is unreachable, `404`/`502` when model is missing, `504` on timeout)
-- **Local Development Bridge:** [`vite.config.ts`](vite.config.ts) loads `.env` values server-side into `process.env` (without exposing non-`VITE_` variables to the browser bundle) and mounts `/api/ai/*` handlers directly inside the Vite dev server.
-- **Note on Legacy Helper:** [`api/_lib/huggingface.ts`](api/_lib/huggingface.ts) remains in the repository as an unused module from an earlier provider iteration; all active routes import `api/_lib/ollama.ts`.
+  - Enforces structured JSON output via `response_format: { type: 'json_object' }` with automatic prompt-only retry if a backend rejects `response_format`
+  - `45s` request timeout with secret redaction in logs and clean HTTP error mapping (`503` missing/invalid key or outage, `429` quota/rate limits, `502` unsupported model/network, `504` timeout)
+- **Local Development & Vercel Serverless Parity:** [`vite.config.ts`](vite.config.ts) loads `.env` values server-side into `process.env` (without exposing non-`VITE_` variables to browser bundles) and mounts `/api/ai/*` directly inside Vite dev, while Vercel deploys `api/ai/*.ts` as serverless functions.
 
 ### AI Workflows
 
-1. **Question Generation (`generateInterviewQuestionsWithOllama`):** Generates 3 distinct technical interview questions (`id`, `prompt`, `focusArea`, `expectedTopics[]`) or 1 targeted follow-up question based on the user's previous prompt and answer.
-2. **Answer Evaluation (`evaluateAnswerWithOllama`):** Grades a candidate response (`score` 0–100) and generates structured `feedback`, `strengths[]`, `weaknesses[]`, `idealAnswer`, `tips[]`, and a contextual `followUpPrompt`.
-3. **Concept Explanation (`explainConceptWithOllama`):** Produces structured study breakdowns (`title`, `summary`, `intuition`, `keyConcepts[]`, `exampleTitle`, `exampleCode`, `commonPitfalls[]`, `interviewTakeaways[]`).
+1. **Question Generation (`generateInterviewQuestionsWithCloudAi`):** Generates 3 distinct technical interview questions (`id`, `prompt`, `focusArea`, `expectedTopics[]`) or 1 targeted follow-up question based on the user's previous prompt and answer.
+2. **Answer Evaluation (`evaluateAnswerWithCloudAi`):** Grades a candidate response (`score` 0–100) and generates structured `feedback`, `strengths[]`, `weaknesses[]`, `idealAnswer`, `tips[]`, and a contextual `followUpPrompt`.
+3. **Concept Explanation (`explainConceptWithCloudAi`):** Produces structured study breakdowns (`title`, `summary`, `intuition`, `keyConcepts[]`, `exampleTitle`, `exampleCode`, `commonPitfalls[]`, `interviewTakeaways[]`).
 
 ---
 
@@ -251,8 +248,7 @@ AI Technical Interview Preparation Assistant/
 │   ├── _lib/
 │   │   ├── authAndLimit.ts        # Supabase JWT verification, email check, sliding-window rate limiter
 │   │   ├── http.ts                # Request body parser, method guards, JSON response helpers
-│   │   ├── ollama.ts              # Active Ollama (/api/chat) integration & JSON normalizers
-│   │   └── huggingface.ts         # Legacy helper module (unused by active routes)
+│   │   └── cloudAi.ts             # Unified OpenAI-compatible Cloud AI client & JSON normalizers
 │   └── ai/
 │       ├── generate-questions.ts  # POST /api/ai/generate-questions
 │       ├── evaluate-answer.ts     # POST /api/ai/evaluate-answer
@@ -301,7 +297,7 @@ AI Technical Interview Preparation Assistant/
 ### Prerequisites
 
 - **Node.js** (v20+ recommended) and **npm**
-- **Ollama** installed locally ([ollama.com](https://ollama.com/))
+- A **Cloud AI API key** (Groq, OpenRouter, Google Gemini, OpenAI, or Hugging Face Inference Providers)
 - A **Supabase** project ([supabase.com](https://supabase.com/)) with Email Auth enabled
 
 ### 1. Clone the Repository
@@ -317,20 +313,9 @@ cd TECHNICAL_INTERVIEW_ASSISTANT
 npm install
 ```
 
-### 3. Pull and Run the Local Ollama Model
+### 3. Configure Environment Variables
 
-Download `qwen2.5:3b` and verify Ollama is serving on `http://127.0.0.1:11434`:
-
-```bash
-ollama pull qwen2.5:3b
-ollama run qwen2.5:3b
-```
-
-*(You can exit the interactive chat prompt with `/bye`; keep the Ollama background service running.)*
-
-### 4. Configure Environment Variables
-
-Copy `.env.example` to `.env` and fill in your Supabase project credentials:
+Copy `.env.example` to `.env` and fill in your Supabase and Cloud AI credentials:
 
 ```bash
 cp .env.example .env
@@ -339,29 +324,32 @@ cp .env.example .env
 `.env.example` reference:
 
 ```env
-# Public Supabase configuration (safe for client bundle)
+# Client-safe Supabase configuration
 VITE_SUPABASE_URL=https://your-project-id.supabase.co
 VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 
-# Server-side local Ollama configuration (never commit secrets)
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=qwen2.5:3b
+# Server-side Cloud AI configuration (never commit secrets or prefix with VITE_)
+AI_API_KEY=your_cloud_ai_api_key
+AI_BASE_URL=https://api.groq.com/openai/v1
+AI_MODEL=llama-3.3-70b-versatile
 ```
 
-> **Security Note:** Never commit `.env` or place private service-role keys in `VITE_*` variables. `.gitignore` excludes `.env` files by default.
+> **Security Note:** Never commit `.env` or place private Supabase service-role keys or AI API keys in `VITE_*` variables. `.gitignore` excludes `.env` files by default.
 
-### 5. Set Up the Supabase Database
+### 4. Set Up the Supabase Database
 
 1. Open your **Supabase Dashboard → SQL Editor**.
 2. Copy the entire contents of [`supabase/schema.sql`](supabase/schema.sql) and execute it.
 3. Confirm under **Authentication → Providers → Email** that email confirmation is enabled (required for verified-email gating on `/api/ai/*`).
 
-### 6. Run the Application
+### 5. Run the Application
 
 ```bash
 # Start Vite dev server + integrated /api/ai/* middleware
 npm run dev
 ```
+
+When deploying to **Vercel**, add `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL` in **Project Settings → Environment Variables**.
 
 Additional commands defined in `package.json`:
 
@@ -508,7 +496,7 @@ All AI endpoints require `POST` requests with `Content-Type: application/json` a
   - `403` — Email verification required (`email_confirmed_at` / `confirmed_at` not set)
   - `405` — Non-POST HTTP method
   - `429` — Rate limit exceeded (includes `Retry-After` header and `retryAfterSeconds`)
-  - `502` / `503` / `504` — Local Ollama server unavailable, model missing, or generation timeout
+  - `502` / `503` / `504` — Cloud AI key missing/rejected, upstream model unavailable, or request timeout
 
 ### Endpoint Reference
 
@@ -609,7 +597,7 @@ The repository currently uses TypeScript compilation and `oxlint` static checks 
 ## Future Enhancements
 
 - [ ] Add automated unit & integration tests (e.g., Vitest + Playwright) in CI.
-- [ ] Add hosted/cloud inference fallback toggle alongside local Ollama (`qwen2.5:3b`) for public cloud deployments.
+- [ ] Add per-session AI model/provider selection controls in Settings.
 - [ ] Migrate `/resume`, `/guides` prep-kit progress, and `/settings` preferences from `localStorage` to Supabase tables.
 - [ ] Replace seeded leaderboard data (`DEMO_LEADERBOARD`) with a privacy-safe Supabase view/RPC aggregation.
 - [ ] Add sandboxed code runner support inside mock interviews and contests.

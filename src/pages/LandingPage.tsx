@@ -219,7 +219,7 @@ export function LandingPage() {
                 <div className="flex items-center justify-between border-t border-slate-800 pt-3">
                   <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                     <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-                    Local Ollama (qwen2.5:3b) integration active
+                    Cloud AI interview studio active
                   </span>
                   <Button
                     variant="primary"

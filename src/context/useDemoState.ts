@@ -6,6 +6,8 @@ import type {
   InterviewHistoryRecord,
   ResumeData,
 } from '../data/mockAssessments'
+import type { ContestSubmissionRecord } from '../data/platformContests'
+import type { ResumeTemplateId } from '../components/resume/resumeTemplates'
 
 export interface BookmarkItem {
   id: string
@@ -47,6 +49,19 @@ export interface DemoPreferences {
   aiFeedbackTips: boolean
 }
 
+export interface AssessmentHistoryRecord {
+  id: string
+  trackId: string
+  trackName: string
+  category: string
+  scorePercent: number
+  correctCount: number
+  totalQuestions: number
+  passed: boolean
+  completedAt: string
+  dateLabel: string
+}
+
 export interface AssessmentSaveInput {
   trackId: string
   trackName: string
@@ -54,6 +69,7 @@ export interface AssessmentSaveInput {
   scorePercent: number
   correctCount: number
   totalQuestions: number
+  passingPercent?: number
 }
 
 export interface IssueCertificateInput {
@@ -70,14 +86,22 @@ export interface DemoStateContextValue {
   syncingCloud: boolean
   syncError: string | null
   clearSyncError: () => void
+  refreshCloudData: () => Promise<void>
 
   bookmarks: BookmarkItem[]
+  pendingBookmarkIds: string[]
   isBookmarked: (id: string) => boolean
   toggleBookmark: (item: Omit<BookmarkItem, 'savedAt'>) => void
   removeBookmark: (id: string) => void
 
   completedKitTopics: string[]
   toggleKitTopic: (topicId: string) => void
+
+  completedGuideTopics: string[]
+  toggleGuideTopic: (topicId: string) => void
+
+  enrolledPlanIds: string[]
+  togglePlanEnrollment: (planId: string) => void
 
   interviewHistory: InterviewHistoryRecord[]
   addInterviewRecord: (record: InterviewHistoryRecord) => Promise<string>
@@ -92,6 +116,7 @@ export interface DemoStateContextValue {
   ) => Promise<void>
 
   demoCertificates: DemoCertificate[]
+  assessmentHistory: AssessmentHistoryRecord[]
   saveAssessmentOutcome: (input: AssessmentSaveInput) => Promise<string | null>
   issueCertificate: (input: IssueCertificateInput) => Promise<void>
 
@@ -99,6 +124,8 @@ export interface DemoStateContextValue {
   addCustomContest: (contest: ContestItem) => void
   registeredContestIds: string[]
   toggleContestRegistration: (contestId: string) => void
+  contestSubmissions: ContestSubmissionRecord[]
+  recordContestSubmission: (submission: Omit<ContestSubmissionRecord, 'id'>) => Promise<string>
 
   readNotificationIds: string[]
   markNotificationRead: (id: string) => void
@@ -111,6 +138,8 @@ export interface DemoStateContextValue {
 
   resumeData: ResumeData
   setResumeData: (data: ResumeData) => void
+  resumeTemplate: ResumeTemplateId
+  setResumeTemplate: (template: ResumeTemplateId) => void
 
   resetDemoState: () => void
 }

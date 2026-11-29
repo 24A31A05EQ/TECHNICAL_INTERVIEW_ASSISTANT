@@ -1,20 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
   ArrowLeft,
-  Award,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
   Download,
   Printer,
-  RotateCcw,
-  ShieldCheck,
   Sparkles,
-  XCircle,
 } from 'lucide-react'
+import { CertCatalogView } from '../components/certify/CertCatalogView'
+import { CertExamRunner } from '../components/certify/CertExamRunner'
 import { AppShell } from '../components/layout/AppShell'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
@@ -23,11 +17,16 @@ import { SectionHeader } from '../components/ui/SectionHeader'
 import { TiltCard } from '../components/ui/TiltCard'
 import { useAuth } from '../context/useAuth'
 import { useDemoState } from '../context/useDemoState'
-import { CERTIFICATION_TRACKS } from '../data/mockAssessments'
-import type { CertificationTrack } from '../data/mockAssessments'
+import type { DemoCertificate } from '../context/useDemoState'
+import {
+  EXPANDED_CERTIFICATION_CATALOG,
+  findCatalogTrackById,
+} from '../data/certificationCatalog'
+import type { CertificationCatalogTrack } from '../data/certificationCatalog'
 import { downloadCertificatePdf } from '../lib/certificatePdf'
+import type { CertExamEvaluationResult } from '../lib/certificationExam'
 
-type CertifyPhase = 'catalog' | 'instructions' | 'quiz' | 'result' | 'certificate'
+type CertifyPhase = 'catalog' | 'runner' | 'certificate'
 
 interface GeneratedCertificateView {
   trackId: string
@@ -51,30 +50,28 @@ function generateCertificateId(category: string): string {
 }
 
 export function CertifyPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const { isAuthenticated, user } = useAuth()
   const {
     profile,
     interviewHistory,
+    assessmentHistory,
     demoCertificates,
     saveAssessmentOutcome,
     issueCertificate,
+    isBookmarked,
+    toggleBookmark,
+    pendingBookmarkIds,
   } = useDemoState()
 
-  const [selectedTrack, setSelectedTrack] = useState<CertificationTrack | null>(null)
-  const [phase, setPhase] = useState<CertifyPhase>('catalog')
-  const [qIndex, setQIndex] = useState(0)
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({})
-  const [secondsLeft, setSecondsLeft] = useState(0)
-
-  const [resultSummary, setResultSummary] = useState<{
-    assessmentResultId: string | null
-    correctCount: number
-    total: number
-    percent: number
-    passed: boolean
-    issuedAt: string
-    certificateCode: string
-  } | null>(null)
+  const initialTrack = useMemo(
+    () => findCatalogTrackById(searchParams.get('track')) ?? null,
+    [searchParams],
+  )
+  const [selectedTrack, setSelectedTrack] = useState<CertificationCatalogTrack | null>(initialTrack)
+  const [phase, setPhase] = useState<CertifyPhase>(initialTrack ? 'runner' : 'catalog')
+  const [lastAssessmentResultId, setLastAssessmentResultId] = useState<string | null>(null)
+  const [issuingCert, setIssuingCert] = useState(false)
 
   const [activeCertificate, setActiveCertificate] = useState<GeneratedCertificateView | null>(null)
   const [eligibilityError, setEligibilityError] = useState<string | null>(null)
@@ -109,119 +106,101 @@ export function CertifyPage() {
     evaluatedRealSessions.length >= READINESS_MIN_SESSIONS &&
     readinessAvgScore >= READINESS_MIN_AVG
 
-  const handleSubmitQuiz = useCallback(async () => {
-    if (!selectedTrack) return
-    const total = selectedTrack.questions.length
-    const correctCount = selectedTrack.questions.filter(
-      (q) => selectedAnswers[q.id] === q.correctIndex,
-    ).length
-    const percent = Math.round((correctCount / total) * 100)
-    const passed = percent >= selectedTrack.passingPercent
-    const issuedAt = new Date().toLocaleDateString()
-    const certificateCode = generateCertificateId(selectedTrack.category)
-
-    const assessmentResultId = await saveAssessmentOutcome({
-      trackId: selectedTrack.id,
-      trackName: selectedTrack.name,
-      category: selectedTrack.category,
-      scorePercent: percent,
-      correctCount,
-      totalQuestions: total,
-    })
-
-    setActiveCertificate(null)
-    setEligibilityError(null)
-    setResultSummary({
-      assessmentResultId,
-      correctCount,
-      total,
-      percent,
-      passed,
-      issuedAt,
-      certificateCode,
-    })
-    setPhase('result')
-  }, [selectedTrack, selectedAnswers, saveAssessmentOutcome])
-
-  useEffect(() => {
-    if (phase !== 'quiz') return
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer)
-          window.setTimeout(() => void handleSubmitQuiz(), 0)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [phase, handleSubmitQuiz])
-
-  const openInstructions = (track: CertificationTrack) => {
+  const handleSelectTrack = (track: CertificationCatalogTrack) => {
     setSelectedTrack(track)
-    setSelectedAnswers({})
-    setQIndex(0)
-    setResultSummary(null)
+    setLastAssessmentResultId(null)
     setActiveCertificate(null)
     setEligibilityError(null)
-    setPhase('instructions')
+    setSearchParams({ track: track.id })
+    setPhase('runner')
   }
 
-  const startQuiz = () => {
-    if (!selectedTrack) return
-    setSecondsLeft(selectedTrack.durationMinutes * 60)
-    setQIndex(0)
-    setSelectedAnswers({})
+  const handleBackToCatalog = () => {
+    setSelectedTrack(null)
     setActiveCertificate(null)
     setEligibilityError(null)
-    setPhase('quiz')
+    setSearchParams({})
+    setPhase('catalog')
   }
 
-  const handleGenerateAssessmentCertificate = async (params: {
-    trackId: string
-    trackName: string
-    category: string
-    scorePercent: number
-    correctCount?: number
-    totalQuestions?: number
-    certificateCode: string
-    issuedAt: string
-    assessmentResultId?: string | null
-  }) => {
-    if (params.scorePercent < 75) {
+  const handleToggleTrackBookmark = (track: CertificationCatalogTrack) => {
+    void toggleBookmark({
+      id: track.id,
+      type: 'resource',
+      title: track.name,
+      category: track.catalogCategory,
+      summary: `${track.difficulty} practice track (${track.domains.length} domains · 10/12/15 questions).`,
+      targetPath: `/certify?track=${encodeURIComponent(track.id)}`,
+    })
+  }
+
+  const handleExamEvaluated = async (result: CertExamEvaluationResult) => {
+    const savedId = await saveAssessmentOutcome({
+      trackId: result.trackId,
+      trackName: result.trackName,
+      category: result.category,
+      scorePercent: result.scorePercent,
+      correctCount: result.correctCount,
+      totalQuestions: result.totalQuestions,
+      passingPercent: result.passingPercent,
+    })
+    setLastAssessmentResultId(savedId)
+  }
+
+  const handleGenerateMockExamCertificate = async (result: CertExamEvaluationResult) => {
+    if (result.scorePercent < 75) {
       setEligibilityError(
-        `Your score (${params.scorePercent}%) is below the 75% passing threshold required to generate a certificate.`,
+        `Your score (${result.scorePercent}%) is below the 75% passing threshold required to generate a certificate.`,
       )
       return
     }
 
     setEligibilityError(null)
-    await issueCertificate({
-      assessmentResultId: params.assessmentResultId,
-      trackId: params.trackId,
-      trackName: params.trackName,
-      scorePercent: params.scorePercent,
-      studentName: recipientName,
-      certificateCode: params.certificateCode,
-      issuedAt: params.issuedAt,
-    })
+    setIssuingCert(true)
+    const issuedAt = new Date().toLocaleDateString()
+    const existing = demoCertificates.find((c) => c.trackId === result.trackId)
+    const certificateCode = existing?.certificateCode ?? generateCertificateId(result.category)
 
-    const detailCountText =
-      params.correctCount !== undefined && params.totalQuestions !== undefined
-        ? ` (${params.correctCount} of ${params.totalQuestions} questions correct)`
-        : ''
+    try {
+      await issueCertificate({
+        assessmentResultId: lastAssessmentResultId,
+        trackId: result.trackId,
+        trackName: result.trackName,
+        scorePercent: result.scorePercent,
+        studentName: recipientName,
+        certificateCode,
+        issuedAt,
+      })
 
+      setActiveCertificate({
+        trackId: result.trackId,
+        certificateTitle: result.trackName,
+        categoryLabel: result.category,
+        scorePercent: result.scorePercent,
+        scoreSummary: `${result.scorePercent}% Passing Score`,
+        completionDate: issuedAt,
+        certificateId: certificateCode,
+        recipientName,
+        projectDetails: `Completed the ${result.trackName} timed mock certification exam on PrepForge AI (Technical Interview Preparation Assistant) with a verified score of ${result.scorePercent}% (${result.correctCount} of ${result.totalQuestions} items met passing mastery).`,
+      })
+      setPhase('certificate')
+    } finally {
+      setIssuingCert(false)
+    }
+  }
+
+  const handleViewEarnedCertificate = (cert: DemoCertificate) => {
+    const catalogTrack = findCatalogTrackById(cert.trackId)
     setActiveCertificate({
-      trackId: params.trackId,
-      certificateTitle: params.trackName,
-      categoryLabel: params.category,
-      scorePercent: params.scorePercent,
-      scoreSummary: `${params.scorePercent}% Passing Score`,
-      completionDate: params.issuedAt,
-      certificateId: params.certificateCode,
-      recipientName,
-      projectDetails: `Completed the ${params.trackName} timed technical assessment on PrepForge AI (Technical Interview Preparation Assistant) with a verified score of ${params.scorePercent}%${detailCountText}.`,
+      trackId: cert.trackId,
+      certificateTitle: cert.trackName,
+      categoryLabel: catalogTrack?.category ?? 'Technical Practice Track',
+      scorePercent: cert.scorePercent,
+      scoreSummary: `${cert.scorePercent}% Passing Score`,
+      completionDate: cert.issuedAt,
+      certificateId: cert.certificateCode || cert.id,
+      recipientName: cert.recipientName || recipientName,
+      projectDetails: `Completed the ${cert.trackName} assessment on PrepForge AI (Technical Interview Preparation Assistant) with a recorded score of ${cert.scorePercent}%.`,
     })
     setPhase('certificate')
   }
@@ -229,7 +208,7 @@ export function CertifyPage() {
   const handleGenerateReadinessCertificate = async () => {
     if (!isReadinessEligible) {
       setEligibilityError(
-        `Not eligible yet: You have ${evaluatedRealSessions.length} evaluated interview session(s) with an average score of ${readinessAvgScore}%. Complete at least ${READINESS_MIN_SESSIONS} evaluated interviews with an average score of ${READINESS_MIN_AVG}% or higher—or pass any timed assessment below with 75%+—to generate a certificate.`,
+        `Not eligible yet: You have ${evaluatedRealSessions.length} evaluated interview session(s) with an average score of ${readinessAvgScore}%. Complete at least ${READINESS_MIN_SESSIONS} evaluated interviews with an average score of ${READINESS_MIN_AVG}% or higher—or pass any certification mock exam below with 75%+—to generate a certificate.`,
       )
       return
     }
@@ -264,11 +243,59 @@ export function CertifyPage() {
     setPhase('certificate')
   }
 
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60)
-    const s = sec % 60
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-  }
+  const readinessCard = (
+    <TiltCard glow="blue" maxTilt={1} className="space-y-4 p-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge color={isReadinessEligible ? 'green' : 'orange'} dot>
+              {isReadinessEligible ? 'Eligible for Readiness Certificate' : 'Insufficient Progress'}
+            </Badge>
+            <Badge color="blue">Interview Progress</Badge>
+          </div>
+          <h2 className="mt-2 text-lg font-extrabold text-slate-950 dark:text-white">
+            Technical Interview Readiness Certificate
+          </h2>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            Requires at least {READINESS_MIN_SESSIONS} evaluated AI interview sessions with an
+            average score of {READINESS_MIN_AVG}% or higher.
+          </p>
+        </div>
+
+        <Button
+          variant="primary"
+          size="md"
+          leftIcon={<Sparkles className="h-4 w-4" />}
+          onClick={() => void handleGenerateReadinessCertificate()}
+        >
+          Generate Certificate
+        </Button>
+      </div>
+
+      <div className="grid gap-3 text-xs sm:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
+          <p className="text-slate-500">Evaluated Interviews</p>
+          <p className="mt-1 font-mono text-base font-extrabold text-slate-950 dark:text-white">
+            {evaluatedRealSessions.length} / {READINESS_MIN_SESSIONS}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
+          <p className="text-slate-500">Recorded Average Score</p>
+          <p className="mt-1 font-mono text-base font-extrabold text-emerald-500">
+            {readinessAvgScore}% (Min {READINESS_MIN_AVG}%)
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
+          <p className="text-slate-500">Tracks Practiced</p>
+          <p className="mt-1 truncate font-semibold text-slate-800 dark:text-slate-200">
+            {readinessTracksCovered.length > 0
+              ? readinessTracksCovered.join(', ')
+              : 'None recorded yet'}
+          </p>
+        </div>
+      </div>
+    </TiltCard>
+  )
 
   return (
     <AppShell>
@@ -277,8 +304,8 @@ export function CertifyPage() {
           <SectionHeader
             eyebrow="Certify"
             eyebrowColor="orange"
-            title="Technical Assessments & Platform Certificates"
-            subtitle="Certificates are generated only when you qualify and explicitly click Generate Certificate."
+            title="Certification Mock Exams & Practice Assessments"
+            subtitle="Choose from 20 practice tracks, take timed 10–15 question mixed-format mock exams, review domain mastery, and generate certificates when you qualify."
           />
         </div>
 
@@ -287,8 +314,8 @@ export function CertifyPage() {
             phaseLabel={isAuthenticated ? 'Supabase-Persisted Assessments' : 'Local Assessment Preview'}
             description={
               isAuthenticated
-                ? 'Assessment scores and generated certificates (>= 75%) save to your Supabase account. Certificates are platform-issued assessment certificates, not external accreditation.'
-                : 'Assessment runs locally until Supabase is connected. Certificates are platform-issued assessment certificates, not external accreditation.'
+                ? 'Mock exam results, practice history, and generated certificates (>= 75%) save to your Supabase account. Practice tracks simulate certification domains and are not official vendor exam banks.'
+                : 'Assessment runs locally until Supabase is connected. Practice tracks simulate certification domains and are not official vendor exam banks.'
             }
           />
         </div>
@@ -308,385 +335,28 @@ export function CertifyPage() {
         )}
 
         {phase === 'catalog' && (
-          <div className="space-y-6">
-            {/* Interview Readiness Certificate Card (Explicit Generate Action, Never Auto-Shown) */}
-            <TiltCard glow="blue" maxTilt={1} className="space-y-4 p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge color={isReadinessEligible ? 'green' : 'orange'} dot>
-                      {isReadinessEligible
-                        ? 'Eligible for Readiness Certificate'
-                        : 'Insufficient Progress'}
-                    </Badge>
-                    <Badge color="blue">Interview Progress</Badge>
-                  </div>
-                  <h2 className="mt-2 text-lg font-extrabold text-slate-950 dark:text-white">
-                    Technical Interview Readiness Certificate
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    Requires at least {READINESS_MIN_SESSIONS} evaluated AI interview sessions with
-                    an average score of {READINESS_MIN_AVG}% or higher.
-                  </p>
-                </div>
-
-                <Button
-                  variant="primary"
-                  size="md"
-                  leftIcon={<Sparkles className="h-4 w-4" />}
-                  onClick={() => void handleGenerateReadinessCertificate()}
-                >
-                  Generate Certificate
-                </Button>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3 text-xs">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Evaluated Interviews</p>
-                  <p className="mt-1 font-mono text-base font-extrabold text-slate-950 dark:text-white">
-                    {evaluatedRealSessions.length} / {READINESS_MIN_SESSIONS}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Recorded Average Score</p>
-                  <p className="mt-1 font-mono text-base font-extrabold text-emerald-500">
-                    {readinessAvgScore}% (Min {READINESS_MIN_AVG}%)
-                  </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Tracks Practiced</p>
-                  <p className="mt-1 truncate font-semibold text-slate-800 dark:text-slate-200">
-                    {readinessTracksCovered.length > 0
-                      ? readinessTracksCovered.join(', ')
-                      : 'None recorded yet'}
-                  </p>
-                </div>
-              </div>
-            </TiltCard>
-
-            {/* Timed Assessment Tracks */}
-            <div className="grid gap-5 md:grid-cols-2">
-              {CERTIFICATION_TRACKS.map((track) => {
-                const earned = demoCertificates.find((c) => c.trackId === track.id)
-                return (
-                  <TiltCard
-                    key={track.id}
-                    glow={track.accent}
-                    className="flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <Award className="h-5 w-5 text-orange-500" />
-                        <div className="flex items-center gap-2">
-                          {earned && <Badge color="green">Passed ({earned.scorePercent}%)</Badge>}
-                          <Badge color={track.accent}>Pass ≥ {track.passingPercent}%</Badge>
-                        </div>
-                      </div>
-                      <h2 className="mt-3 text-base font-bold text-slate-950 dark:text-white">
-                        {track.name}
-                      </h2>
-                      <div className="mt-2 flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" /> {track.durationMinutes} mins ·{' '}
-                          {track.questions.length} MCQs
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> Platform Certificate
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openInstructions(track)}
-                      >
-                        {earned ? 'Retake Assessment' : 'View Instructions & Start'}
-                      </Button>
-                      {earned && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          leftIcon={<Award className="h-3.5 w-3.5" />}
-                          onClick={() =>
-                            void handleGenerateAssessmentCertificate({
-                              trackId: track.id,
-                              trackName: track.name,
-                              category: track.category,
-                              scorePercent: earned.scorePercent,
-                              certificateCode:
-                                earned.certificateCode ?? generateCertificateId(track.category),
-                              issuedAt: earned.issuedAt,
-                            })
-                          }
-                        >
-                          Generate Certificate
-                        </Button>
-                      )}
-                    </div>
-                  </TiltCard>
-                )
-              })}
-            </div>
-          </div>
+          <CertCatalogView
+            tracks={EXPANDED_CERTIFICATION_CATALOG}
+            assessmentHistory={assessmentHistory}
+            demoCertificates={demoCertificates}
+            isBookmarked={isBookmarked}
+            pendingBookmarkIds={pendingBookmarkIds}
+            onToggleBookmark={handleToggleTrackBookmark}
+            onSelectTrack={handleSelectTrack}
+            onViewCertificate={handleViewEarnedCertificate}
+            readinessSection={readinessCard}
+          />
         )}
 
-        {phase === 'instructions' && selectedTrack && (
-          <div className="space-y-4">
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<ArrowLeft className="h-4 w-4" />}
-              onClick={() => setPhase('catalog')}
-            >
-              Back to Certifications
-            </Button>
-            <TiltCard glow={selectedTrack.accent} maxTilt={2} className="space-y-5 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4 dark:border-slate-800">
-                <div>
-                  <Badge color={selectedTrack.accent}>{selectedTrack.category}</Badge>
-                  <h2 className="mt-2 text-2xl font-extrabold text-slate-950 dark:text-white">
-                    {selectedTrack.name}
-                  </h2>
-                </div>
-                <Badge color="orange">Timed Assessment</Badge>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3 text-xs">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Duration</p>
-                  <p className="mt-1 font-mono text-sm font-bold">{selectedTrack.durationMinutes} Minutes</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Questions</p>
-                  <p className="mt-1 font-mono text-sm font-bold">{selectedTrack.questions.length} MCQs</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-[#090d14]">
-                  <p className="text-slate-500">Passing Threshold</p>
-                  <p className="mt-1 font-mono text-sm font-bold text-emerald-500">
-                    {selectedTrack.passingPercent}%
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Assessment Instructions
-                </h3>
-                <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-600 dark:text-slate-300">
-                  {selectedTrack.instructions.map((inst) => (
-                    <li key={inst}>{inst}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <Button variant="primary" size="lg" onClick={startQuiz}>
-                Start Timed Assessment
-              </Button>
-            </TiltCard>
-          </div>
-        )}
-
-        {phase === 'quiz' && selectedTrack && (
-          <TiltCard glow="blue" maxTilt={1} className="space-y-5 p-6">
-            {(() => {
-              const q = selectedTrack.questions[qIndex]
-              const chosen = selectedAnswers[q.id]
-              return (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
-                    <span className="text-xs font-bold uppercase tracking-wider text-blue-500">
-                      {selectedTrack.name} · Question {qIndex + 1} of {selectedTrack.questions.length}
-                    </span>
-                    <div className="inline-flex items-center gap-2 rounded-xl border border-orange-500/35 bg-orange-500/10 px-3 py-1.5 font-mono text-sm font-bold text-orange-500">
-                      <Clock className="h-4 w-4" />
-                      {formatTimer(secondsLeft)}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {selectedTrack.questions.map((item, idx) => {
-                      const answered = selectedAnswers[item.id] !== undefined
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setQIndex(idx)}
-                          className={`h-8 w-10 rounded-lg border font-mono text-xs font-bold cursor-pointer ${
-                            idx === qIndex
-                              ? 'border-blue-500 bg-blue-600 text-white'
-                              : answered
-                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
-                                : 'border-slate-200 dark:border-slate-800 text-slate-500'
-                          }`}
-                        >
-                          {idx + 1}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <p className="text-base font-bold text-slate-950 dark:text-white">{q.prompt}</p>
-
-                  <div className="space-y-2.5">
-                    {q.options.map((opt, idx) => {
-                      const selected = chosen === idx
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          onClick={() =>
-                            setSelectedAnswers((prev) => ({ ...prev, [q.id]: idx }))
-                          }
-                          className={`flex w-full items-center gap-3 rounded-xl border p-3.5 text-left text-sm transition-all cursor-pointer ${
-                            selected
-                              ? 'border-emerald-500 bg-emerald-500/15 font-semibold text-emerald-800 dark:text-emerald-200'
-                              : 'border-slate-200 bg-slate-50 hover:border-blue-500/40 dark:border-slate-800 dark:bg-[#090d14]'
-                          }`}
-                        >
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-current font-mono text-xs">
-                            {String.fromCharCode(65 + idx)}
-                          </span>
-                          <span>{opt}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={qIndex === 0}
-                      onClick={() => setQIndex((i) => i - 1)}
-                      leftIcon={<ChevronLeft className="h-4 w-4" />}
-                    >
-                      Previous
-                    </Button>
-                    <div className="flex gap-2">
-                      {qIndex < selectedTrack.questions.length - 1 ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setQIndex((i) => i + 1)}
-                          rightIcon={<ChevronRight className="h-4 w-4" />}
-                        >
-                          Next Question
-                        </Button>
-                      ) : null}
-                      <Button variant="primary" size="sm" onClick={() => void handleSubmitQuiz()}>
-                        Submit Assessment
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )
-            })()}
-          </TiltCard>
-        )}
-
-        {phase === 'result' && selectedTrack && resultSummary && (
-          <div className="space-y-6">
-            <div className="no-print flex flex-wrap items-center justify-between gap-3">
-              <Button
-                variant="outline"
-                size="sm"
-                leftIcon={<ArrowLeft className="h-4 w-4" />}
-                onClick={() => setPhase('catalog')}
-              >
-                Back to Certifications
-              </Button>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  leftIcon={<RotateCcw className="h-4 w-4" />}
-                  onClick={startQuiz}
-                >
-                  Retake Assessment
-                </Button>
-                {resultSummary.passed && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    leftIcon={<Award className="h-4 w-4" />}
-                    onClick={() =>
-                      void handleGenerateAssessmentCertificate({
-                        trackId: selectedTrack.id,
-                        trackName: selectedTrack.name,
-                        category: selectedTrack.category,
-                        scorePercent: resultSummary.percent,
-                        correctCount: resultSummary.correctCount,
-                        totalQuestions: resultSummary.total,
-                        certificateCode: resultSummary.certificateCode,
-                        issuedAt: resultSummary.issuedAt,
-                        assessmentResultId: resultSummary.assessmentResultId,
-                      })
-                    }
-                  >
-                    Generate Certificate
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <TiltCard
-              glow={resultSummary.passed ? 'green' : 'orange'}
-              maxTilt={1}
-              className="no-print space-y-4 p-6"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <Badge color={resultSummary.passed ? 'green' : 'orange'}>
-                    {resultSummary.passed
-                      ? 'Certificate Eligible (Passed >= 75%)'
-                      : 'Not Eligible Yet (Score Below 75%)'}
-                  </Badge>
-                  <h2 className="mt-2 text-2xl font-extrabold text-slate-950 dark:text-white">
-                    {selectedTrack.name} Result: {resultSummary.percent}%
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    Answered {resultSummary.correctCount} of {resultSummary.total} correctly.{' '}
-                    {resultSummary.passed
-                      ? 'You qualified! Click Generate Certificate to create and view your certificate.'
-                      : 'You need at least 75% to qualify for a certificate. Review the explanations below and retake the assessment anytime.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                {selectedTrack.questions.map((q) => {
-                  const chosen = selectedAnswers[q.id]
-                  const correct = chosen === q.correctIndex
-                  return (
-                    <div
-                      key={q.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-[#090d14]"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-slate-950 dark:text-white">{q.prompt}</p>
-                        {correct ? (
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                        ) : (
-                          <XCircle className="h-4 w-4 shrink-0 text-orange-500" />
-                        )}
-                      </div>
-                      <p className="mt-1 text-slate-600 dark:text-slate-300">
-                        Your choice:{' '}
-                        <span className="font-semibold">
-                          {chosen !== undefined ? q.options[chosen] : 'Unanswered'}
-                        </span>
-                      </p>
-                      <p className="mt-0.5 text-emerald-600 dark:text-emerald-400">
-                        Correct answer: {q.options[q.correctIndex]} — {q.explanation}
-                      </p>
-                    </div>
-                  )
-                })}
-              </div>
-            </TiltCard>
-          </div>
+        {phase === 'runner' && selectedTrack && (
+          <CertExamRunner
+            key={selectedTrack.id}
+            track={selectedTrack}
+            onBackToCatalog={handleBackToCatalog}
+            onExamEvaluated={handleExamEvaluated}
+            onGenerateCertificate={handleGenerateMockExamCertificate}
+            isIssuingCertificate={issuingCert}
+          />
         )}
 
         {/* Explicitly Generated Certificate View */}
@@ -697,10 +367,7 @@ export function CertifyPage() {
                 variant="outline"
                 size="sm"
                 leftIcon={<ArrowLeft className="h-4 w-4" />}
-                onClick={() => {
-                  setActiveCertificate(null)
-                  setPhase('catalog')
-                }}
+                onClick={handleBackToCatalog}
               >
                 Back to Certifications
               </Button>

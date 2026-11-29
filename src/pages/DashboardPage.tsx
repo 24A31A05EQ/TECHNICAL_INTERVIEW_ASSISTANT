@@ -1,24 +1,26 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Activity,
+  AlertCircle,
   ArrowRight,
   Award,
-  Bell,
+  BarChart3,
   BookOpen,
   Bot,
   FileText,
   Flame,
   GraduationCap,
   Layers,
+  Loader2,
   Play,
+  RefreshCw,
   Swords,
   Target,
 } from 'lucide-react'
 import { AppShell } from '../components/layout/AppShell'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
-import { PhasePreviewNotice } from '../components/ui/PhasePreviewNotice'
 import { SectionHeader } from '../components/ui/SectionHeader'
 import { StatCard } from '../components/ui/StatCard'
 import { TiltCard } from '../components/ui/TiltCard'
@@ -26,59 +28,51 @@ import { useAuth } from '../context/useAuth'
 import { useDemoState } from '../context/useDemoState'
 import { LEARNING_GUIDE_TOPICS, PREPARATION_KITS } from '../data/mockContent'
 import {
-  PREVIEW_PROGRESS_30D,
-  PREVIEW_PROGRESS_7D,
-} from '../data/previewData'
-
-const DASHBOARD_NOTIFICATIONS = [
-  {
-    id: 'n-1',
-    title: 'Weekly Algo Sprint #14',
-    detail: 'Simulated schedule: Saturday 8:00 PM IST · 90 mins',
-    time: 'Upcoming',
-    tone: 'orange' as const,
-    to: '/compete',
-  },
-  {
-    id: 'n-2',
-    title: 'Local Demo Mode Active',
-    detail: 'Adjust study goals or simulated notification preferences.',
-    time: 'Settings',
-    tone: 'blue' as const,
-    to: '/settings',
-  },
-  {
-    id: 'n-3',
-    title: 'System Design Guide Ready',
-    detail: 'Consistent hashing, sharding & caching notes available.',
-    time: 'Guide',
-    tone: 'green' as const,
-    to: '/guides?topic=guide-system-design',
-  },
-]
+  buildPracticeActivitySeries,
+  computeDashboardMetrics,
+  computeTopicPerformance,
+  filterRealInterviews,
+  isCompletedInterviewSession,
+} from '../lib/dashboardAnalytics'
 
 export function DashboardPage() {
   const [chartRange, setChartRange] = useState<'7d' | '30d'>('7d')
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
   const navigate = useNavigate()
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
   const {
     syncingCloud,
+    syncError,
+    clearSyncError,
+    refreshCloudData,
     interviewHistory,
     demoCertificates,
-    bookmarks,
-    readNotificationIds,
-    markNotificationRead,
   } = useDemoState()
 
-  const progressData = chartRange === '7d' ? PREVIEW_PROGRESS_7D : PREVIEW_PROGRESS_30D
-  const avgScore =
-    interviewHistory.length > 0
-      ? Math.round(
-          interviewHistory.reduce((sum, item) => sum + item.overallScore, 0) /
-            interviewHistory.length,
-        )
-      : 0
+  // Refresh Supabase-backed data once per Dashboard visit after auth resolves
+  const refreshedForUserRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      refreshedForUserRef.current = null
+      return
+    }
+    if (refreshedForUserRef.current === user.id) return
+    refreshedForUserRef.current = user.id
+    void refreshCloudData()
+  }, [isAuthenticated, user?.id, refreshCloudData])
+
+  const realInterviews = useMemo(
+    () => filterRealInterviews(interviewHistory),
+    [interviewHistory],
+  )
+  const metrics = useMemo(() => computeDashboardMetrics(realInterviews), [realInterviews])
+  const activitySeries = useMemo(
+    () => buildPracticeActivitySeries(realInterviews, chartRange),
+    [realInterviews, chartRange],
+  )
+  const topicStats = useMemo(() => computeTopicPerformance(realInterviews), [realInterviews])
+
+  const hasActivityInRange = activitySeries.some((bucket) => bucket.sessionsCount > 0)
 
   return (
     <AppShell>
@@ -87,9 +81,24 @@ export function DashboardPage() {
           eyebrow="Home Dashboard"
           eyebrowColor="green"
           title="Engineering Readiness Command Center"
-          subtitle="Track mock interview momentum, jump into AI practice, or open learning kits, contests, and your resume builder."
+          subtitle="Live interview progress, verified evaluation averages, and recent practice sessions from your account."
           actions={
             <>
+              {isAuthenticated && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  disabled={syncingCloud}
+                  onClick={() => void refreshCloudData()}
+                  leftIcon={
+                    <RefreshCw
+                      className={`h-4 w-4 ${syncingCloud ? 'animate-spin' : ''}`}
+                    />
+                  }
+                >
+                  {syncingCloud ? 'Syncing...' : 'Refresh'}
+                </Button>
+              )}
               <Link to="/guides">
                 <Button variant="outline" size="md" leftIcon={<BookOpen className="h-4 w-4" />}>
                   Learning Guides
@@ -109,77 +118,117 @@ export function DashboardPage() {
           }
         />
 
-        <PhasePreviewNotice
-          phaseLabel={
-            isAuthenticated
-              ? syncingCloud
-                ? 'Syncing Supabase Data...'
-                : 'Supabase Connected Dashboard'
-              : 'Interactive Local Preview'
-          }
-          description={
-            isAuthenticated
-              ? `Live account stats loaded from Supabase (${interviewHistory.length} saved interviews, ${bookmarks.length} bookmarks, ${demoCertificates.length} certificates). Chart trend remains a visual preview.`
-              : 'Metrics and charts run locally until Supabase keys are configured in .env.'
-          }
-        />
+        {syncError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-orange-500/40 bg-orange-500/10 px-4 py-3 text-xs text-orange-800 dark:text-orange-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" />
+              <span>{syncError}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshCloudData()}
+                disabled={syncingCloud}
+              >
+                Retry Sync
+              </Button>
+              <Button variant="ghost" size="sm" onClick={clearSyncError}>
+                Dismiss
+              </Button>
+            </div>
+          </div>
+        )}
 
-        {/* Performance Tracker Stats */}
+        {/* Real User Performance Stats */}
         <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
-            label="Mock Interviews (Demo)"
-            value={String(interviewHistory.length)}
-            hint="Click History to inspect all"
-            trend="Local State"
+            label="Completed Interviews"
+            value={syncingCloud ? '...' : String(metrics.completedSessionsCount)}
+            hint={
+              metrics.totalSessionsCount > metrics.completedSessionsCount
+                ? `${metrics.totalSessionsCount} total sessions started`
+                : metrics.completedSessionsCount > 0
+                  ? 'Click History to review all'
+                  : 'Complete a session in AI Practice'
+            }
+            trend={isAuthenticated ? 'Supabase' : 'Local'}
             icon={Bot}
             accent="green"
           />
           <StatCard
-            label="Average Score (Demo)"
-            value={`${avgScore}%`}
-            hint="Target benchmark: 80%"
-            trend="Live Avg"
+            label="Average Score"
+            value={
+              syncingCloud
+                ? '...'
+                : metrics.averageScore !== null
+                  ? `${metrics.averageScore}%`
+                  : '—'
+            }
+            hint={
+              metrics.averageScore !== null
+                ? `Across ${metrics.evaluatedAnswersCount} evaluated answer(s)`
+                : 'Appears after first AI evaluation'
+            }
+            trend={
+              metrics.averageScore !== null
+                ? metrics.averageScore >= 80
+                  ? 'On Target'
+                  : 'Evaluated'
+                : 'No Evals'
+            }
             icon={Target}
             accent="blue"
           />
           <StatCard
-            label="Prep Streak (Demo)"
-            value="7 Days"
-            hint="Daily consistency tracker"
-            trend="Active"
+            label="Practice Streak"
+            value={
+              syncingCloud
+                ? '...'
+                : `${metrics.practiceStreakDays} ${metrics.practiceStreakDays === 1 ? 'Day' : 'Days'}`
+            }
+            hint={
+              metrics.practiceStreakDays > 0
+                ? 'Consecutive active practice days'
+                : 'Start a session today to build a streak'
+            }
+            trend={metrics.practiceStreakDays > 0 ? 'Active' : 'Inactive'}
             icon={Flame}
             accent="orange"
           />
           <StatCard
-            label="Demo Certificates"
-            value={String(demoCertificates.length)}
+            label="Certificates Earned"
+            value={syncingCloud ? '...' : String(demoCertificates.length)}
             hint="Earn in Certify (≥75%)"
-            trend="Local"
+            trend={isAuthenticated ? 'Supabase' : 'Local'}
             icon={Award}
             accent="green"
           />
         </section>
 
-        {/* Progress Chart + Notifications */}
+        {/* Real Practice Activity + Topic Performance */}
         <section className="grid gap-6 lg:grid-cols-12">
-          <TiltCard glow="blue" maxTilt={2} className="lg:col-span-8">
+          <TiltCard glow="blue" maxTilt={2} className="lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <Activity className="h-4 w-4 text-blue-500" />
                   <h2 className="text-base font-bold text-slate-950 dark:text-white">
-                    Performance Progress Chart (Sample Trend)
+                    Practice Activity
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Switch between 7 Days and 30 Days or hover bars to inspect scores
+                  Real session counts and evaluated scores based on your interview timestamps
                 </p>
               </div>
 
               <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-[#090d14]">
                 <button
                   type="button"
-                  onClick={() => setChartRange('7d')}
+                  onClick={() => {
+                    setChartRange('7d')
+                    setHoveredIdx(null)
+                  }}
                   className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                     chartRange === '7d'
                       ? 'bg-blue-600 text-white'
@@ -190,7 +239,10 @@ export function DashboardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChartRange('30d')}
+                  onClick={() => {
+                    setChartRange('30d')
+                    setHoveredIdx(null)
+                  }}
                   className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
                     chartRange === '30d'
                       ? 'bg-blue-600 text-white'
@@ -202,100 +254,159 @@ export function DashboardPage() {
               </div>
             </div>
 
-            <div
-              className="mt-6 grid h-52 items-end gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800/80 dark:bg-[#090d14]"
-              style={{ gridTemplateColumns: `repeat(${progressData.length}, minmax(0, 1fr))` }}
-            >
-              {progressData.map((point, index) => {
-                const isHovered = hoveredIdx === index
-                return (
-                  <div
-                    key={point.label}
-                    onMouseEnter={() => setHoveredIdx(index)}
-                    onMouseLeave={() => setHoveredIdx(null)}
-                    className="group flex h-full flex-col items-center justify-end gap-2"
-                  >
-                    <div className="relative flex w-full flex-1 items-end justify-center">
-                      {isHovered && (
-                        <div className="absolute -top-8 z-10 whitespace-nowrap rounded-lg bg-slate-950 px-2 py-1 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg dark:bg-white dark:text-slate-950">
-                          {point.score}% · {point.sessions}x
-                        </div>
-                      )}
-                      <div
-                        style={{ height: `${point.score}%` }}
-                        className="w-full max-w-[44px] rounded-t-xl bg-gradient-to-t from-blue-600 via-emerald-500 to-emerald-400 transition-all duration-300 group-hover:brightness-110"
-                      />
-                    </div>
-                    <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      {point.label}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          </TiltCard>
-
-          {/* Clickable Notifications Panel */}
-          <TiltCard glow="orange" maxTilt={2} className="lg:col-span-4 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Bell className="h-4 w-4 text-orange-500" />
-                  <h2 className="text-base font-bold text-slate-950 dark:text-white">
-                    Notifications
-                  </h2>
+            {syncingCloud ? (
+              <div className="mt-6 flex h-52 items-center justify-center rounded-2xl border border-slate-200/80 bg-slate-50/70 dark:border-slate-800/80 dark:bg-[#090d14]">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                  Loading practice activity from Supabase...
                 </div>
-                <Badge color="orange">
-                  {
-                    DASHBOARD_NOTIFICATIONS.filter(
-                      (n) => !readNotificationIds.includes(n.id),
-                    ).length
-                  }{' '}
-                  New
-                </Badge>
               </div>
-              <div className="mt-4 space-y-3">
-                {DASHBOARD_NOTIFICATIONS.map((item) => {
-                  const isRead = readNotificationIds.includes(item.id)
+            ) : !hasActivityInRange ? (
+              <div className="mt-6 flex h-52 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center dark:border-slate-800 dark:bg-[#090d14]">
+                <Activity className="h-6 w-6 text-slate-400" />
+                <p className="mt-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  No practice activity in the last {chartRange === '7d' ? '7 days' : '30 days'}
+                </p>
+                <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
+                  Start an AI mock interview to track daily sessions and evaluated score trends.
+                </p>
+                <Link to="/practice" className="mt-3">
+                  <Button variant="primary" size="sm" leftIcon={<Play className="h-3.5 w-3.5" />}>
+                    Start Practicing
+                  </Button>
+                </Link>
+              </div>
+            ) : (
+              <div
+                className="mt-6 grid h-52 items-end gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800/80 dark:bg-[#090d14]"
+                style={{ gridTemplateColumns: `repeat(${activitySeries.length}, minmax(0, 1fr))` }}
+              >
+                {activitySeries.map((point, index) => {
+                  const isHovered = hoveredIdx === index
+                  const hasSessions = point.sessionsCount > 0
+                  const barHeight =
+                    point.averageScore !== null
+                      ? Math.max(12, point.averageScore)
+                      : hasSessions
+                        ? 18
+                        : 0
+
                   return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        markNotificationRead(item.id)
-                        navigate(item.to)
-                      }}
-                      className={`w-full rounded-xl border p-3 text-left transition-colors hover:border-blue-500/40 cursor-pointer ${
-                        isRead
-                          ? 'border-slate-200/60 bg-slate-50/50 opacity-75 dark:border-slate-800/60 dark:bg-[#090d14]/70'
-                          : 'border-slate-200/90 bg-slate-50 dark:border-slate-800 dark:bg-[#090d14]'
-                      }`}
+                    <div
+                      key={point.key}
+                      onMouseEnter={() => setHoveredIdx(index)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      className="group flex h-full flex-col items-center justify-end gap-2"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-slate-900 dark:text-white">
-                          {item.title}
-                        </p>
-                        <Badge color={item.tone}>{item.time}</Badge>
+                      <div className="relative flex w-full flex-1 items-end justify-center">
+                        {isHovered && (
+                          <div className="absolute -top-9 z-10 whitespace-nowrap rounded-lg bg-slate-950 px-2 py-1 font-mono text-[10px] font-semibold text-emerald-300 shadow-lg dark:bg-white dark:text-slate-950">
+                            {point.detailLabel}:{' '}
+                            {point.averageScore !== null
+                              ? `${point.averageScore}% · `
+                              : hasSessions
+                                ? 'Pending eval · '
+                                : ''}
+                            {point.sessionsCount} session{point.sessionsCount === 1 ? '' : 's'}
+                          </div>
+                        )}
+                        {hasSessions ? (
+                          <div
+                            style={{ height: `${barHeight}%` }}
+                            className={`w-full max-w-[44px] rounded-t-xl transition-all duration-300 group-hover:brightness-110 ${
+                              point.averageScore !== null
+                                ? 'bg-gradient-to-t from-blue-600 via-emerald-500 to-emerald-400'
+                                : 'border border-dashed border-blue-500/60 bg-blue-500/20'
+                            }`}
+                          />
+                        ) : (
+                          <div className="h-1 w-full max-w-[32px] rounded-full bg-slate-200 dark:bg-slate-800" />
+                        )}
                       </div>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                        {item.detail}
-                      </p>
-                    </button>
+                      <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        {point.label}
+                      </span>
+                    </div>
                   )
                 })}
               </div>
+            )}
+          </TiltCard>
+
+          {/* Topic Performance (Only backed by real evaluations) */}
+          <TiltCard glow="orange" maxTilt={2} className="lg:col-span-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4 text-orange-500" />
+                  <h2 className="text-base font-bold text-slate-950 dark:text-white">
+                    Topic Performance
+                  </h2>
+                </div>
+                {topicStats.length > 0 && (
+                  <Badge color="orange">{topicStats.length} Track{topicStats.length === 1 ? '' : 's'}</Badge>
+                )}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Calculated exclusively from your evaluated interview answers
+              </p>
+
+              {syncingCloud ? (
+                <div className="mt-5 flex h-40 items-center justify-center rounded-xl border border-slate-200/70 bg-slate-50/70 dark:border-slate-800 dark:bg-[#090d14]">
+                  <Loader2 className="h-4 w-4 animate-spin text-orange-500" />
+                </div>
+              ) : topicStats.length === 0 ? (
+                <div className="mt-5 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-5 text-center dark:border-slate-800 dark:bg-[#090d14]">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    No evaluated topic scores yet
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Submit answers for AI evaluation in any track to unlock per-topic accuracy and progress.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {topicStats.slice(0, 5).map((topic) => (
+                    <div
+                      key={topic.category}
+                      className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-[#090d14]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          {topic.category}
+                        </span>
+                        <span className="font-mono text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
+                          {topic.averageScore}%
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          style={{ width: `${topic.averageScore}%` }}
+                          className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-500"
+                        />
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {topic.sessionsCount} session{topic.sessionsCount === 1 ? '' : 's'} ·{' '}
+                        {topic.evaluatedAnswersCount} evaluated answer
+                        {topic.evaluatedAnswersCount === 1 ? '' : 's'} · {topic.latestDifficulty}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
             <Link
-              to="/compete"
+              to="/practice"
               className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-orange-500 hover:underline"
             >
-              View contest schedule
+              Practice another topic
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </TiltCard>
         </section>
 
-        {/* Clickable Recent Interviews + Quick Shortcuts */}
+        {/* Recent Interviews + Quick Shortcuts */}
         <section className="grid gap-6 lg:grid-cols-12">
           <TiltCard glow="green" maxTilt={2} className="lg:col-span-7">
             <div className="flex items-center justify-between">
@@ -311,66 +422,75 @@ export function DashboardPage() {
               </Link>
             </div>
 
-            {interviewHistory.length === 0 ? (
+            {syncingCloud ? (
+              <div className="mt-4 flex items-center justify-center rounded-xl border border-slate-200/70 p-8 text-xs text-slate-500 dark:border-slate-800">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-emerald-500" />
+                Loading your interview history...
+              </div>
+            ) : realInterviews.length === 0 ? (
               <div className="mt-4 rounded-xl border border-dashed border-slate-200 p-6 text-center dark:border-slate-800">
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  No saved interviews yet
+                  No interview sessions recorded yet
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Complete your first practice session to record your score and feedback here.
+                  Start an AI mock interview to generate questions, receive structured feedback, and track your score here.
                 </p>
                 <Link to="/practice" className="mt-3 inline-block">
-                  <Button variant="primary" size="sm">
+                  <Button variant="primary" size="sm" leftIcon={<Play className="h-3.5 w-3.5" />}>
                     Start First Interview
                   </Button>
                 </Link>
               </div>
             ) : (
               <div className="mt-4 divide-y divide-slate-200/80 dark:divide-slate-800">
-                {interviewHistory.slice(0, 4).map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => navigate(`/history?id=${item.id}`)}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] cursor-pointer"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-950 dark:text-white">
-                          {item.category}
-                        </span>
-                        <Badge
-                          color={
-                            item.difficulty === 'Advanced'
-                              ? 'orange'
-                              : item.difficulty === 'Intermediate'
-                                ? 'blue'
-                                : 'green'
-                          }
-                        >
-                          {item.difficulty}
-                        </Badge>
+                {realInterviews.slice(0, 5).map((item) => {
+                  const completed = isCompletedInterviewSession(item)
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => navigate(`/history?id=${item.id}`)}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] cursor-pointer"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-950 dark:text-white">
+                            {item.category}
+                          </span>
+                          <Badge
+                            color={
+                              item.difficulty === 'Advanced'
+                                ? 'orange'
+                                : item.difficulty === 'Intermediate'
+                                  ? 'blue'
+                                  : 'green'
+                            }
+                          >
+                            {item.difficulty}
+                          </Badge>
+                          {!completed && <Badge color="neutral">In Progress</Badge>}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {item.answers.length} question(s) · {item.dateLabel}
+                        </p>
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        {item.answers.length} question(s) · {item.dateLabel}
-                      </p>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                          {completed ? `${item.overallScore}%` : '—'}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            navigate(`/history?id=${item.id}`)
+                          }}
+                        >
+                          Review
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
-                        {item.overallScore}%
-                      </span>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          navigate(`/history?id=${item.id}`)
-                        }}
-                      >
-                        Review
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </TiltCard>
@@ -385,7 +505,7 @@ export function DashboardPage() {
                     Start AI Mock Interview
                   </h3>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                    Pick from Java, Python, C++, DSA, SQL, Spring Boot, React & System Design.
+                    Pick from Java, Python, C++, DSA, SQL, Spring Boot, React &amp; System Design.
                   </p>
                 </div>
                 <Bot className="h-6 w-6 shrink-0 text-emerald-500" />
@@ -402,7 +522,7 @@ export function DashboardPage() {
                 <Swords className="h-5 w-5 text-orange-500" />
                 <h3 className="mt-2 text-sm font-bold text-slate-950 dark:text-white">Contests</h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Upcoming & archived rounds
+                  Upcoming &amp; archived rounds
                 </p>
                 <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-orange-500">
                   Compete <ArrowRight className="h-3 w-3" />
@@ -415,7 +535,7 @@ export function DashboardPage() {
                   Resume Builder
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Live preview & PDF print
+                  4 templates &amp; PDF print
                 </p>
                 <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-500">
                   Build Resume <ArrowRight className="h-3 w-3" />
@@ -432,7 +552,7 @@ export function DashboardPage() {
               <div className="flex items-center gap-2">
                 <GraduationCap className="h-4 w-4 text-blue-500" />
                 <h2 className="text-base font-bold text-slate-950 dark:text-white">
-                  Technical Courses & Learning Guides
+                  Technical Courses &amp; Learning Guides
                 </h2>
               </div>
               <Link to="/guides" className="text-xs font-semibold text-blue-500 hover:underline">

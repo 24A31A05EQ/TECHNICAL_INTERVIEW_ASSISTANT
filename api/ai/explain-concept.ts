@@ -1,5 +1,5 @@
 import { authenticateAndRateLimit } from '../_lib/authAndLimit.ts'
-import { explainConceptWithOllama, handleOllamaError } from '../_lib/ollama.ts'
+import { explainConceptWithCloudAi, handleCloudAiError } from '../_lib/cloudAi.ts'
 import { HttpBodyError, readJsonBody, requirePost, sendJson } from '../_lib/http.ts'
 import type { ApiRequest, ApiResponse } from '../_lib/http.ts'
 
@@ -37,13 +37,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   }
 
   try {
-    const explanation = await explainConceptWithOllama({
+    const explanation = await explainConceptWithCloudAi({
       topic,
       category,
       level,
     })
     sendJson(res, 200, { explanation })
   } catch (err) {
-    handleOllamaError(res, err)
+    handleCloudAiError(res, err)
   }
 }

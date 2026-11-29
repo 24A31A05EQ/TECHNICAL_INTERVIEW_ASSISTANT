@@ -8,6 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 import generateQuestionsHandler from './api/ai/generate-questions.ts'
 import evaluateAnswerHandler from './api/ai/evaluate-answer.ts'
 import explainConceptHandler from './api/ai/explain-concept.ts'
+import generateCertificationExamHandler from './api/ai/generate-certification-exam.ts'
 
 const CONFIG_DIR = path.dirname(fileURLToPath(import.meta.url))
 
@@ -34,8 +35,8 @@ function parseDotEnvFile(filePath: string): Record<string, string> {
 }
 
 function syncServerEnvFromDotEnv(mode: string, envDir: string): void {
-  // Always apply non-empty values from .env files so edits to OLLAMA_BASE_URL or OLLAMA_MODEL
-  // override stale process.env values from an earlier run in the same terminal/server.
+  // Always apply non-empty values from .env files so edits to server-side AI env vars
+  // (AI_API_KEY, AI_BASE_URL, AI_MODEL) override stale process.env values from an earlier run.
   const files = ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`]
   for (const file of files) {
     const entries = parseDotEnvFile(path.join(envDir, file))
@@ -54,7 +55,7 @@ function localAiApiPlugin(): Plugin {
       const envDir = server.config.envDir || server.config.root || CONFIG_DIR
       const mode = server.config.mode || 'development'
 
-      // Load server-side env vars (including OLLAMA_BASE_URL and OLLAMA_MODEL) into Node process.env only;
+      // Load server-side env vars (such as AI_API_KEY, AI_BASE_URL, AI_MODEL) into Node process.env only;
       // Vite still only exposes VITE_* variables to browser bundles.
       syncServerEnvFromDotEnv(mode, envDir)
 
@@ -69,6 +70,10 @@ function localAiApiPlugin(): Plugin {
       server.middlewares.use('/api/ai/explain-concept', (req, res) => {
         syncServerEnvFromDotEnv(mode, envDir)
         void explainConceptHandler(req, res)
+      })
+      server.middlewares.use('/api/ai/generate-certification-exam', (req, res) => {
+        syncServerEnvFromDotEnv(mode, envDir)
+        void generateCertificationExamHandler(req, res)
       })
     },
   }

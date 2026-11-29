@@ -1,11 +1,22 @@
 import { supabase } from './supabase'
-import type { BookmarkItem, DemoCertificate, DemoProfile } from '../context/useDemoState'
+import type {
+  AssessmentHistoryRecord,
+  BookmarkItem,
+  DemoCertificate,
+  DemoProfile,
+} from '../context/useDemoState'
 import type {
   ContestItem,
   InterviewAnswerRecord,
   InterviewHistoryRecord,
 } from '../data/mockAssessments'
+import type {
+  ContestProblemSubmission,
+  ContestSubmissionRecord,
+} from '../data/platformContests'
 import type { DifficultyLevel } from '../data/navigation'
+import { computeSkillTierFromMetrics } from './platformAnalytics'
+import type { PlatformLeaderboardRow } from './platformAnalytics'
 
 export async function fetchSupabaseProfile(userId: string): Promise<Partial<DemoProfile> | null> {
   if (!supabase) return null
@@ -115,7 +126,10 @@ export async function fetchSupabaseBookmarks(userId: string): Promise<BookmarkIt
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
 
-  if (error || !data) return []
+  if (error) {
+    throw new Error(error.message)
+  }
+  if (!data) return []
   const seen = new Set<string>()
   const result: BookmarkItem[] = []
   for (const row of data) {
@@ -139,6 +153,8 @@ export async function upsertSupabaseBookmark(
   item: Omit<BookmarkItem, 'savedAt'>,
 ): Promise<{ error: string | null }> {
   if (!supabase) return { error: null }
+  // Use ignoreDuplicates: true (ON CONFLICT DO NOTHING) because bookmarks RLS/grants
+  // expose SELECT, INSERT, and DELETE without requiring UPDATE privileges.
   const { error } = await supabase.from('bookmarks').upsert(
     {
       user_id: userId,
@@ -149,7 +165,7 @@ export async function upsertSupabaseBookmark(
       summary: item.summary,
       target_path: item.targetPath,
     },
-    { onConflict: 'user_id,resource_id' },
+    { onConflict: 'user_id,resource_id', ignoreDuplicates: true },
   )
   return { error: error ? error.message : null }
 }
@@ -222,6 +238,7 @@ export async function fetchSupabaseInterviews(userId: string): Promise<Interview
       hour: '2-digit',
       minute: '2-digit',
     }),
+    createdAt: i.created_at,
     durationLabel: i.duration_label,
     answers: grouped.get(i.id) ?? [],
   }))
@@ -361,6 +378,40 @@ export async function fetchSupabaseCertificates(userId: string): Promise<DemoCer
   }))
 }
 
+export async function fetchSupabaseAssessmentResults(
+  userId: string,
+): Promise<AssessmentHistoryRecord[]> {
+  if (!supabase) return []
+  const { data, error } = await supabase
+    .from('assessment_results')
+    .select(
+      'id, track_id, track_name, category, score_percent, correct_count, total_questions, passed, created_at',
+    )
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    throw new Error(error.message)
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    trackId: row.track_id,
+    trackName: row.track_name,
+    category: row.category,
+    scorePercent: row.score_percent,
+    correctCount: row.correct_count,
+    totalQuestions: row.total_questions,
+    passed: row.passed,
+    completedAt: row.created_at,
+    dateLabel: new Date(row.created_at).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  }))
+}
+
 export async function saveSupabaseAssessmentResult(
   userId: string,
   params: {
@@ -370,10 +421,11 @@ export async function saveSupabaseAssessmentResult(
     scorePercent: number
     correctCount: number
     totalQuestions: number
+    passingPercent?: number
   },
 ): Promise<{ assessmentResultId: string | null; error: string | null }> {
   if (!supabase) return { assessmentResultId: null, error: null }
-  const passed = params.scorePercent >= 75
+  const passed = params.scorePercent >= (params.passingPercent ?? 75)
 
   const { data: resultRow, error: resErr } = await supabase
     .from('assessment_results')
@@ -491,12 +543,24 @@ export async function createSupabaseContest(
   return { id: data?.id ?? null, error: error ? error.message : null }
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function isMissingRelationError(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('does not exist') ||
+    lower.includes('could not find the table') ||
+    lower.includes('schema cache') ||
+    lower.includes('could not find the function')
+  )
+}
+
 export async function toggleSupabaseContestRegistration(
   userId: string,
   contestId: string,
   currentlyRegistered: boolean,
 ): Promise<{ error: string | null }> {
-  if (!supabase) return { error: null }
+  if (!supabase || !UUID_REGEX.test(contestId)) return { error: null }
   if (currentlyRegistered) {
     const { error } = await supabase
       .from('contest_registrations')
@@ -509,4 +573,186 @@ export async function toggleSupabaseContestRegistration(
     .from('contest_registrations')
     .insert({ user_id: userId, contest_id: contestId })
   return { error: error ? error.message : null }
+}
+
+export async function fetchSupabaseContestSubmissions(
+  userId: string,
+): Promise<ContestSubmissionRecord[]> {
+  if (!supabase) return []
+  const { data, error } = await supabase
+    .from('contest_submissions')
+    .select(
+      'id, contest_key, contest_title, category, difficulty, total_questions, solved_count, score_percent, points_earned, duration_seconds, answers, submitted_at',
+    )
+    .eq('user_id', userId)
+    .order('submitted_at', { ascending: false })
+
+  if (error) {
+    if (isMissingRelationError(error.message)) {
+      console.warn('[Supabase] contest_submissions table unavailable:', error.message)
+      return []
+    }
+    throw new Error(error.message)
+  }
+
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    contestKey: row.contest_key,
+    contestTitle: row.contest_title,
+    category: row.category,
+    difficulty: row.difficulty as DifficultyLevel,
+    totalQuestions: row.total_questions,
+    solvedCount: row.solved_count,
+    scorePercent: row.score_percent,
+    pointsEarned: row.points_earned,
+    durationSeconds: row.duration_seconds,
+    submittedAt: row.submitted_at,
+    dateLabel: new Date(row.submitted_at).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    answers: Array.isArray(row.answers) ? (row.answers as ContestProblemSubmission[]) : [],
+  }))
+}
+
+export async function saveSupabaseContestSubmission(
+  userId: string,
+  record: Omit<ContestSubmissionRecord, 'id'>,
+): Promise<{ id: string | null; error: string | null }> {
+  if (!supabase) return { id: null, error: null }
+  const { data, error } = await supabase
+    .from('contest_submissions')
+    .insert({
+      user_id: userId,
+      contest_key: record.contestKey,
+      contest_title: record.contestTitle,
+      category: record.category,
+      difficulty: record.difficulty,
+      total_questions: record.totalQuestions,
+      solved_count: record.solvedCount,
+      score_percent: record.scorePercent,
+      points_earned: record.pointsEarned,
+      duration_seconds: record.durationSeconds,
+      answers: record.answers,
+    })
+    .select('id')
+    .single()
+
+  if (error) {
+    if (isMissingRelationError(error.message)) {
+      console.warn('[Supabase] contest_submissions table missing; stored locally only:', error.message)
+      return { id: null, error: null }
+    }
+    return { id: null, error: error.message }
+  }
+  return { id: data?.id ?? null, error: null }
+}
+
+export interface SupabaseLearningPlanProgress {
+  enrolledPlanIds: string[]
+  completedKitTopics: string[]
+  completedGuideTopics: string[]
+}
+
+export async function fetchSupabaseLearningPlanProgress(
+  userId: string,
+): Promise<SupabaseLearningPlanProgress | null> {
+  if (!supabase) return null
+  const { data, error } = await supabase
+    .from('learning_plan_progress')
+    .select('enrolled_plan_ids, completed_kit_topics, completed_guide_topics')
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) {
+    if (isMissingRelationError(error.message)) {
+      console.warn('[Supabase] learning_plan_progress unavailable:', error.message)
+      return null
+    }
+    throw new Error(error.message)
+  }
+  if (!data) return null
+  return {
+    enrolledPlanIds: Array.isArray(data.enrolled_plan_ids) ? data.enrolled_plan_ids : [],
+    completedKitTopics: Array.isArray(data.completed_kit_topics) ? data.completed_kit_topics : [],
+    completedGuideTopics: Array.isArray(data.completed_guide_topics) ? data.completed_guide_topics : [],
+  }
+}
+
+export async function upsertSupabaseLearningPlanProgress(
+  userId: string,
+  progress: SupabaseLearningPlanProgress,
+): Promise<{ error: string | null }> {
+  if (!supabase) return { error: null }
+  const { error } = await supabase.from('learning_plan_progress').upsert(
+    {
+      user_id: userId,
+      enrolled_plan_ids: progress.enrolledPlanIds,
+      completed_kit_topics: progress.completedKitTopics,
+      completed_guide_topics: progress.completedGuideTopics,
+    },
+    { onConflict: 'user_id' },
+  )
+  if (error && isMissingRelationError(error.message)) {
+    return { error: null }
+  }
+  return { error: error ? error.message : null }
+}
+
+interface LeaderboardRpcRow {
+  user_id: string
+  display_name: string
+  primary_track: string
+  total_points: number
+  solved_count: number
+  contests_completed: number
+  interviews_completed: number
+  assessments_passed: number
+  accuracy_percent: number
+}
+
+export async function fetchSupabaseLeaderboard(currentUserId: string | null): Promise<{
+  rows: PlatformLeaderboardRow[]
+  rpcAvailable: boolean
+  error: string | null
+}> {
+  if (!supabase) {
+    return { rows: [], rpcAvailable: false, error: null }
+  }
+  const { data, error } = await supabase.rpc('get_platform_leaderboard')
+  if (error) {
+    if (isMissingRelationError(error.message)) {
+      return { rows: [], rpcAvailable: false, error: null }
+    }
+    return { rows: [], rpcAvailable: false, error: error.message }
+  }
+
+  const rawRows = (Array.isArray(data) ? data : []) as LeaderboardRpcRow[]
+  const rows: PlatformLeaderboardRow[] = rawRows.map((row) => {
+    const { level } = computeSkillTierFromMetrics({
+      problemsSolved: row.solved_count,
+      advancedSolved: 0,
+      intermediateSolved: Math.floor(row.solved_count / 2),
+      contestsCompleted: row.contests_completed,
+      passedAssessmentsCount: row.assessments_passed,
+      weightedAccuracy: row.accuracy_percent,
+    })
+    return {
+      userId: row.user_id,
+      displayName: row.display_name || 'Candidate',
+      primaryTrack: row.primary_track || 'General Engineering',
+      totalPoints: row.total_points,
+      solvedCount: row.solved_count,
+      contestsCompleted: row.contests_completed,
+      interviewsCompleted: row.interviews_completed,
+      assessmentsPassed: row.assessments_passed,
+      accuracyPercent: row.accuracy_percent > 0 ? row.accuracy_percent : null,
+      skillLevel: level,
+      isYou: Boolean(currentUserId && row.user_id === currentUserId),
+    }
+  })
+
+  return { rows, rpcAvailable: true, error: null }
 }

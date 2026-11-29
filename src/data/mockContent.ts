@@ -1,3 +1,7 @@
+import {
+  ALL_LEARNING_CHAPTERS,
+  formatEstimatedReadTime,
+} from './learningGuides'
 import type { DifficultyLevel } from './navigation'
 
 export interface PracticeQuestionItem {
@@ -396,210 +400,22 @@ export function evaluateAnswerSimulated(
   }
 }
 
-export const LEARNING_GUIDE_TOPICS: GuideTopic[] = [
-  {
-    id: 'guide-dsa-trees',
-    title: 'Trees, Graphs & Shortest Paths',
-    category: 'DSA',
-    accent: 'green',
-    readTime: '12 min read',
-    summary: 'Master BFS, DFS, topological sort, and Dijkstra invariants for coding rounds.',
-    notes: [
-      'Use BFS when finding shortest paths in unweighted graphs or level-order tree traversals.',
-      'Use DFS for cycle detection, connected components, backtracking, and topological sorting.',
-      'Dijkstra relies on a min-heap and non-negative edge weights; never use it when negative edges exist.',
-    ],
-    keyConcepts: [
-      'Adjacency List vs Matrix (`O(V + E)` space vs `O(V^2)`)',
-      'Visited set tracking before enqueuing to avoid duplicate BFS visits',
-      'Kahn’s Algorithm (in-degree queue) for DAG ordering & cycle detection',
-    ],
-    exampleTitle: 'BFS Shortest Path Template (TypeScript)',
-    exampleCode: `function shortestPath(adj: number[][], start: number, target: number): number {
-  const dist = Array(adj.length).fill(-1);
-  const queue: number[] = [start];
-  dist[start] = 0;
-
-  for (let head = 0; head < queue.length; head++) {
-    const node = queue[head];
-    if (node === target) return dist[node];
-    for (const next of adj[node]) {
-      if (dist[next] === -1) {
-        dist[next] = dist[node] + 1;
-        queue.push(next);
-      }
-    }
-  }
-  return -1;
-}`,
-    practiceQuestions: [
-      {
-        question: 'When does Kahn’s algorithm detect a cycle in a directed graph?',
-        answer: 'When the number of popped zero-in-degree nodes is less than total vertices V.',
-      },
-      {
-        question: 'What is the time complexity of Dijkstra with a binary heap?',
-        answer: 'O((V + E) log V) on sparse graphs using an adjacency list.',
-      },
-    ],
-  },
-  {
-    id: 'guide-sql-indexing',
-    title: 'SQL Indexing & Query Plans',
-    category: 'SQL / DBMS',
-    accent: 'blue',
-    readTime: '10 min read',
-    summary: 'Understand B+ Tree indexes, leftmost prefix rules, covering indexes, and EXPLAIN.',
-    notes: [
-      'B+ Trees keep sorted keys in internal nodes and linked leaf pages, making range queries (`BETWEEN`, `>`) fast.',
-      'Composite index `(a, b, c)` accelerates queries filtering on `(a)`, `(a, b)`, or `(a, b, c)`—not `(b)` alone.',
-      'Place equality columns before range columns in composite indexes.',
-    ],
-    keyConcepts: [
-      'Leftmost Prefix Rule in Composite Indexes',
-      'Index-Only / Covering Scans (`INCLUDE` columns)',
-      'Cardinality & Selectivity impact on Sequential Scan vs Index Scan',
-    ],
-    exampleTitle: 'Composite Index & Verification Query',
-    exampleCode: `CREATE INDEX idx_orders_status_created
-ON orders (status, created_at DESC)
-INCLUDE (total_cents);
-
-EXPLAIN ANALYZE
-SELECT id, total_cents
-FROM orders
-WHERE status = 'PAID'
-  AND created_at >= NOW() - INTERVAL '7 days';`,
-    practiceQuestions: [
-      {
-        question: 'Why might a database ignore an index on a boolean column?',
-        answer: 'Low selectivity (~50% rows match), making a sequential scan cheaper than random index I/O.',
-      },
-    ],
-  },
-  {
-    id: 'guide-java-concurrency',
-    title: 'JVM Memory & Concurrency',
-    category: 'Java',
-    accent: 'orange',
-    readTime: '14 min read',
-    summary: 'Heap generations, volatile happens-before guarantees, thread pools, and CompletableFuture.',
-    notes: [
-      '`volatile` guarantees visibility and ordering across threads, not compound atomicity (`count++`).',
-      'Use `ThreadPoolExecutor` with bounded queues instead of unbounded `Executors.newCachedThreadPool()` in production.',
-      '`CompletableFuture.supplyAsync` enables non-blocking pipelines; pass a custom executor for I/O work.',
-    ],
-    keyConcepts: [
-      'Java Memory Model (JMM) Happens-Before Relationship',
-      'CAS & Atomic classes (`AtomicInteger`, `LongAdder`)',
-      'G1GC vs ZGC pause-time trade-offs',
-    ],
-    exampleTitle: 'Bounded Executor + CompletableFuture',
-    exampleCode: `ExecutorService ioPool = Executors.newFixedThreadPool(16);
-CompletableFuture<String> profileFuture = CompletableFuture
-    .supplyAsync(() -> fetchUser(userId), ioPool)
-    .thenCombine(
-        CompletableFuture.supplyAsync(() -> fetchOrders(userId), ioPool),
-        (user, orders) -> formatSummary(user, orders)
-    );`,
-    practiceQuestions: [
-      {
-        question: 'Does `volatile int x` make `x++` thread-safe?',
-        answer: 'No. `x++` is read-modify-write; use `AtomicInteger` or synchronization.',
-      },
-    ],
-  },
-  {
-    id: 'guide-system-design',
-    title: 'Consistent Hashing & Caching',
-    category: 'System Design',
-    accent: 'green',
-    readTime: '15 min read',
-    summary: 'Minimize key remapping across cache nodes, prevent cache stampedes, and pick eviction policies.',
-    notes: [
-      'Modulo hashing (`hash(key) % N`) remaps nearly all keys when `N` changes; consistent hashing remaps only `~1/N` keys.',
-      'Virtual nodes balance load unevenly distributed around the hash ring.',
-      'Protect databases from cache stampedes with request coalescing (singleflight) or jittered TTLs.',
-    ],
-    keyConcepts: [
-      'Cache-Aside vs Write-Through vs Write-Back',
-      'Consistent Hashing Ring with Virtual Nodes',
-      'Thundering Herd & Hot-Key Mitigation',
-    ],
-    exampleTitle: 'Cache-Aside Pattern with Jittered TTL',
-    exampleCode: `async function getCachedProfile(userId: string) {
-  const key = \`profile:\${userId}\`;
-  const cached = await redis.get(key);
-  if (cached) return JSON.parse(cached);
-
-  const row = await db.users.findById(userId);
-  const jitter = Math.floor(Math.random() * 60);
-  await redis.set(key, JSON.stringify(row), { EX: 300 + jitter });
-  return row;
-}`,
-    practiceQuestions: [
-      {
-        question: 'Why add random jitter to cache TTLs?',
-        answer: 'To spread out expirations and prevent simultaneous cache misses from overwhelming the database.',
-      },
-    ],
-  },
-  {
-    id: 'guide-react-rendering',
-    title: 'React Fiber & Hook Lifecycle',
-    category: 'React',
-    accent: 'blue',
-    readTime: '11 min read',
-    summary: 'Master reconciliation, effect timing, referential stability, and concurrent transitions.',
-    notes: [
-      'Keep render functions pure: never mutate state or run side effects during render.',
-      'Prefer deriving values during render rather than syncing redundant state via `useEffect`.',
-      'Use `useTransition` for heavy filtering or navigation so typing stays crisp.',
-    ],
-    keyConcepts: [
-      'Render Phase vs Commit Phase',
-      'Referential Equality in Dependency Arrays',
-      'Derived State vs Redundant Effect Synchronization',
-    ],
-    exampleTitle: 'Derived Filtering Without Extra Effect State',
-    exampleCode: `const visibleItems = useMemo(
-  () => items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())),
-  [items, query]
-);`,
-    practiceQuestions: [
-      {
-        question: 'When does a `useEffect` cleanup function execute?',
-        answer: 'Before the effect re-runs on dependency changes and when the component unmounts.',
-      },
-    ],
-  },
-  {
-    id: 'guide-cn-http',
-    title: 'TCP Handshake, TLS & HTTP/3',
-    category: 'Computer Networks',
-    accent: 'orange',
-    readTime: '9 min read',
-    summary: 'Understand latency across DNS, TCP 3-way handshake, TLS 1.3, and QUIC multiplexing.',
-    notes: [
-      'TLS 1.3 cuts handshake latency down to 1-RTT (or 0-RTT for resumed sessions).',
-      'HTTP/2 solves HTTP/1.1 HoL blocking but still shares one TCP stream.',
-      'HTTP/3 uses QUIC over UDP so packet loss in one stream does not stall other streams.',
-    ],
-    keyConcepts: [
-      'TCP SYN / SYN-ACK / ACK & Congestion Window',
-      'TLS 1.3 Key Exchange & Certificates',
-      'QUIC Independent Stream Multiplexing',
-    ],
-    exampleTitle: 'Inspecting Handshake & Protocol Timing',
-    exampleCode: `curl -w "dns:%{time_namelookup} connect:%{time_connect} tls:%{time_appconnect} ttfb:%{time_starttransfer}\\n" -o /dev/null -s https://example.com`,
-    practiceQuestions: [
-      {
-        question: 'Why does HTTP/3 run over UDP instead of TCP?',
-        answer: 'To avoid TCP-level head-of-line blocking and allow faster user-space congestion & stream evolution via QUIC.',
-      },
-    ],
-  },
-]
+export const LEARNING_GUIDE_TOPICS: GuideTopic[] = ALL_LEARNING_CHAPTERS.map((chapter) => ({
+  id: chapter.id,
+  title: chapter.title,
+  category: chapter.category,
+  accent: chapter.accent,
+  readTime: formatEstimatedReadTime(chapter),
+  summary: chapter.summary,
+  notes: chapter.keyTakeaways,
+  keyConcepts: chapter.subtopics.map((s) => s.title),
+  exampleTitle: chapter.subtopics.find((s) => s.codeTitle)?.codeTitle ?? 'Key Example',
+  exampleCode: chapter.subtopics.find((s) => s.code)?.code ?? '',
+  practiceQuestions: chapter.practiceQuestions.map((pq) => ({
+    question: pq.question,
+    answer: pq.answer,
+  })),
+}))
 
 export const PREPARATION_KITS: PrepKit[] = [
   {

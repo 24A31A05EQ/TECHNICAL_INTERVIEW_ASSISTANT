@@ -349,6 +349,171 @@ create policy "contest_regs_delete_own"
   on public.contest_registrations for delete
   using (auth.uid() = user_id);
 
+-- ----------------------------------------------------------------------------
+-- 6. CONTEST SUBMISSIONS & RESULTS (User-scoped private submissions)
+-- ----------------------------------------------------------------------------
+create table if not exists public.contest_submissions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  contest_key text not null,
+  contest_title text not null,
+  category text not null,
+  difficulty text not null check (difficulty in ('Beginner', 'Intermediate', 'Advanced')),
+  total_questions integer not null check (total_questions >= 1),
+  solved_count integer not null check (solved_count >= 0),
+  score_percent integer not null check (score_percent >= 0 and score_percent <= 100),
+  points_earned integer not null check (points_earned >= 0),
+  duration_seconds integer not null default 0 check (duration_seconds >= 0),
+  answers jsonb not null default '[]'::jsonb,
+  submitted_at timestamptz not null default now()
+);
+
+create index if not exists idx_contest_submissions_user
+  on public.contest_submissions (user_id, submitted_at desc);
+
+create index if not exists idx_contest_submissions_contest
+  on public.contest_submissions (contest_key, score_percent desc);
+
+alter table public.contest_submissions enable row level security;
+
+drop policy if exists "contest_submissions_select_own" on public.contest_submissions;
+create policy "contest_submissions_select_own"
+  on public.contest_submissions for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "contest_submissions_insert_own" on public.contest_submissions;
+create policy "contest_submissions_insert_own"
+  on public.contest_submissions for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "contest_submissions_delete_own" on public.contest_submissions;
+create policy "contest_submissions_delete_own"
+  on public.contest_submissions for delete
+  using (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 7. LEARNING PLAN PROGRESS (User-scoped enrolled plans & completed tasks)
+-- ----------------------------------------------------------------------------
+create table if not exists public.learning_plan_progress (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  enrolled_plan_ids text[] not null default '{"kit-faang-30","kit-fullstack","kit-cs-sprint"}',
+  completed_kit_topics text[] not null default '{}',
+  completed_guide_topics text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_learning_plan_progress_updated_at on public.learning_plan_progress;
+create trigger trg_learning_plan_progress_updated_at
+  before update on public.learning_plan_progress
+  for each row
+  execute function public.set_updated_at();
+
+alter table public.learning_plan_progress enable row level security;
+
+drop policy if exists "learning_plan_progress_select_own" on public.learning_plan_progress;
+create policy "learning_plan_progress_select_own"
+  on public.learning_plan_progress for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "learning_plan_progress_insert_own" on public.learning_plan_progress;
+create policy "learning_plan_progress_insert_own"
+  on public.learning_plan_progress for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "learning_plan_progress_update_own" on public.learning_plan_progress;
+create policy "learning_plan_progress_update_own"
+  on public.learning_plan_progress for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 8. AGGREGATED PUBLIC LEADERBOARD RPC (Exposes only non-PII standings)
+-- ----------------------------------------------------------------------------
+create or replace function public.get_platform_leaderboard()
+returns table (
+  user_id uuid,
+  display_name text,
+  primary_track text,
+  total_points integer,
+  solved_count integer,
+  contests_completed integer,
+  interviews_completed integer,
+  assessments_passed integer,
+  accuracy_percent integer
+)
+language sql
+security definer
+set search_path = public
+as $$
+  with contest_agg as (
+    select
+      cs.user_id,
+      count(*)::integer as contests_completed,
+      coalesce(sum(cs.points_earned), 0)::integer as contest_points,
+      coalesce(sum(cs.solved_count), 0)::integer as contest_solved,
+      avg(cs.score_percent) as avg_contest_score
+    from public.contest_submissions cs
+    group by cs.user_id
+  ),
+  interview_agg as (
+    select
+      i.user_id,
+      count(*) filter (where i.overall_score > 0)::integer as interviews_completed,
+      avg(i.overall_score) filter (where i.overall_score > 0) as avg_interview_score,
+      (array_agg(i.category order by i.created_at desc))[1] as latest_track
+    from public.interviews i
+    group by i.user_id
+  ),
+  solved_ans_agg as (
+    select
+      ia.user_id,
+      count(*) filter (where ia.score >= 60)::integer as interview_solved
+    from public.interview_answers ia
+    group by ia.user_id
+  ),
+  assess_agg as (
+    select
+      ar.user_id,
+      count(*) filter (where ar.passed = true)::integer as assessments_passed,
+      avg(ar.score_percent) as avg_assessment_score
+    from public.assessment_results ar
+    group by ar.user_id
+  )
+  select
+    p.id as user_id,
+    coalesce(nullif(trim(p.full_name), ''), 'Candidate') as display_name,
+    coalesce(nullif(trim(p.target_role), ''), ia.latest_track, 'General Engineering') as primary_track,
+    (
+      coalesce(ca.contest_points, 0) +
+      coalesce(sa.interview_solved, 0) * 25 +
+      coalesce(aa.assessments_passed, 0) * 60
+    )::integer as total_points,
+    (coalesce(ca.contest_solved, 0) + coalesce(sa.interview_solved, 0))::integer as solved_count,
+    coalesce(ca.contests_completed, 0)::integer as contests_completed,
+    coalesce(ia.interviews_completed, 0)::integer as interviews_completed,
+    coalesce(aa.assessments_passed, 0)::integer as assessments_passed,
+    coalesce(
+      round(
+        coalesce(ca.avg_contest_score, ia.avg_interview_score, aa.avg_assessment_score, 0)
+      )::integer,
+      0
+    ) as accuracy_percent
+  from public.profiles p
+  left join contest_agg ca on ca.user_id = p.id
+  left join interview_agg ia on ia.user_id = p.id
+  left join solved_ans_agg sa on sa.user_id = p.id
+  left join assess_agg aa on aa.user_id = p.id
+  where (
+    coalesce(ca.contests_completed, 0) > 0
+    or coalesce(ia.interviews_completed, 0) > 0
+    or coalesce(sa.interview_solved, 0) > 0
+    or coalesce(aa.assessments_passed, 0) > 0
+  )
+  order by total_points desc, solved_count desc, accuracy_percent desc;
+$$;
+
+grant execute on function public.get_platform_leaderboard() to anon, authenticated;
+
 -- Explicit table grants for authenticated users (RLS still restricts every row to owner)
 grant select, insert, update on public.profiles to authenticated;
 grant select, insert, update, delete on public.interviews to authenticated;
@@ -358,3 +523,5 @@ grant select, insert on public.assessment_results to authenticated;
 grant select, insert, update on public.certificates to authenticated;
 grant select, insert, update, delete on public.contests to authenticated;
 grant select, insert, delete on public.contest_registrations to authenticated;
+grant select, insert, delete on public.contest_submissions to authenticated;
+grant select, insert, update on public.learning_plan_progress to authenticated;
