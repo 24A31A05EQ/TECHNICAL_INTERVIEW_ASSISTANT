@@ -642,4 +642,4 @@ Contributions are welcome! To propose improvements:
 
 - **Repository:** [github.com/24A31A05EQ/TECHNICAL_INTERVIEW_ASSISTANT](https://github.com/24A31A05EQ/TECHNICAL_INTERVIEW_ASSISTANT)
 - **Issues & Bug Reports:** [Open an Issue](https://github.com/24A31A05EQ/TECHNICAL_INTERVIEW_ASSISTANT/issues)
-- **Maintainer:** Add maintainer name / academic contact details here before publishing.
+- **Maintainer:** Palli Victoria Flowrance.
